@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import logging
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from .adb import (
     split_endpoint,
     transport_of,
 )
+from .adb.discovery import discover
 from .config import (
     DEFAULT_AUDIO_BIT_RATE,
     DEFAULT_VIDEO_BIT_RATE,
@@ -53,6 +55,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     devices = subparsers.add_parser("devices", help="list connected Android devices")
     _add_common_options(devices)
+    devices.add_argument(
+        "--scan",
+        action="store_true",
+        help="look for devices on the local network (mDNS and a /24 port scan)",
+    )
+    devices.add_argument(
+        "--pair",
+        metavar="HOST:PORT",
+        help="pair with Android wireless debugging; asks for the 6-digit code",
+    )
     devices.set_defaults(func=_cmd_devices)
 
     setup = subparsers.add_parser("setup", help="download adb and the on-device server")
@@ -525,6 +537,15 @@ def _cmd_devices(args: argparse.Namespace) -> int:
         print(f"wireless ready: {endpoint} (saved; unplug the USB cable)")
         return 0
 
+    if args.pair:
+        code = getpass.getpass("Pairing code shown on the phone: ")
+        Adb(manager.adb_path).pair(args.pair, code)
+        print(f"paired with {args.pair}; now run: mirror-screen devices --scan")
+        return 0
+
+    if args.scan:
+        return _scan_network(manager)
+
     devices = Adb(manager.adb_path).devices()
     if not devices:
         print("No devices found.")
@@ -546,6 +567,25 @@ def _cmd_devices(args: argparse.Namespace) -> int:
     saved = manager.load_saved()
     if saved:
         print(f"Remembered wireless endpoint: {saved}")
+    return 0
+
+
+def _scan_network(manager) -> int:
+    result = discover(Adb(manager.adb_path).mdns_services, manager.port)
+    if result.subnet:
+        print(f"scanned {result.subnet} on port {manager.port}", file=sys.stderr)
+    for error in result.errors:
+        print(f"warning: {error}", file=sys.stderr)
+    if not result.found:
+        print("No devices found on the network.")
+        return 1
+    for item in result.found:
+        hint = (
+            f"mirror-screen devices --pair {item.endpoint}"
+            if item.kind == "pairing"
+            else f"mirror-screen run --transport tcp --tcp {item.endpoint}"
+        )
+        print(f"{item.endpoint}\t{item.kind}\t{item.source}\t{item.name}\t{hint}")
     return 0
 
 

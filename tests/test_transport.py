@@ -107,8 +107,8 @@ def test_transport_of_distinguishes_usb_and_tcp():
 
 
 def test_first_ipv4_skips_loopback_and_junk():
-    text = "inet 127.0.0.1/8 scope host lo\ninet 192.168.1.42/24 scope global wlan0"
-    assert first_ipv4(text) == "192.168.1.42"
+    text = "inet 127.0.0.1/8 scope host lo\ninet 192.0.2.42/24 scope global wlan0"
+    assert first_ipv4(text) == "192.0.2.42"
     assert first_ipv4("inet 0.0.0.0/0") is None
     assert first_ipv4("inet 999.1.1.1/8") is None
     assert first_ipv4("") is None
@@ -184,18 +184,18 @@ def test_usb_wins_over_a_saved_endpoint_in_auto_mode(fake_adb, tmp_path):
 
 def test_enable_wireless_runs_tcpip_discovers_and_connects(fake_adb, tmp_path):
     serial = _usb_device(fake_adb)
-    fake_adb.set_state(shell_output="4: wlan0    inet 192.168.1.42/24 brd scope global")
+    fake_adb.set_state(shell_output="4: wlan0    inet 192.0.2.42/24 brd scope global")
     cache = tmp_path / "cache"
     manager = TransportManager(fake_adb.path, cache, restart_wait=0)
 
     endpoint = manager.resolve(SessionConfig(transport="tcp"))
 
-    assert endpoint == "192.168.1.42:5555"
+    assert endpoint == "192.0.2.42:5555"
     tcpip = fake_adb.calls("tcpip")[0]
     assert tcpip["serial"] == serial
     assert tcpip["args"] == ["tcpip", "5555"]
     assert json.loads((cache / "transport.json").read_text()) == {
-        "endpoint": "192.168.1.42:5555"
+        "endpoint": "192.0.2.42:5555"
     }
 
 

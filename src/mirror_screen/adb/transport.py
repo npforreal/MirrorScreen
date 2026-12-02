@@ -110,6 +110,10 @@ class TransportManager:
         usb = self.pick_usb()
         if usb is not None:
             return usb.serial
+        # A paired phone that adb connected by itself through mDNS.
+        for device in self._discovery.devices():
+            if device.is_usable and not is_tcp_serial(device.serial):
+                return device.serial
         saved = self.load_saved()
         if saved:
             try:
@@ -124,7 +128,7 @@ class TransportManager:
     def pick_usb(self) -> Device | None:
         """Return the first usable USB device, or ``None``."""
         for device in self._discovery.devices():
-            if device.is_usable and not is_tcp_serial(device.serial):
+            if device.is_usable and transport_of(device.serial) == "usb":
                 return device
         return None
 
@@ -229,7 +233,7 @@ class TransportManager:
                 "wireless setup needs the phone on USB once. Connect the cable "
                 "and accept the USB debugging prompt, then retry."
             )
-        if is_tcp_serial(device.serial):
+        if transport_of(device.serial) == "tcp":
             raise DeviceError(
                 "wireless setup needs a USB connection; the selected device is "
                 "already a TCP endpoint."

@@ -41,17 +41,23 @@ _DEVICE_ATTR_RE = re.compile(r"(\w+):(\S+)")
 #: A TCP endpoint serial such as ``192.168.1.7:5555``.
 _TCP_SERIAL_RE = re.compile(r"^[A-Za-z0-9._\-]+:\d{1,5}$")
 
+#: The serial adb gives a wireless-debugging device it found through mDNS.
+_MDNS_SERIAL_RE = re.compile(r"\._adb(-tls-connect)?\._tcp\.?$")
+
+#: Android shows a six digit wireless-debugging pairing code.
+_PAIRING_CODE_RE = re.compile(r"^[0-9]{6}$")
+
 #: A dotted-quad IPv4 address.
 _IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
 
 def transport_of(serial: str | None) -> str:
-    """Return ``"tcp"`` for ``host:port`` serials, else ``"usb"``.
+    """Return ``"tcp"`` for ``host:port`` and mDNS serials, else ``"usb"``.
 
-    ``adb`` reports a wireless device by its endpoint, so the serial is the
-    only signal needed; there is no extra round trip.
+    ``adb`` reports a wireless device by its endpoint or mDNS service name, so
+    the serial is the only signal needed; there is no extra round trip.
     """
-    if serial and _TCP_SERIAL_RE.match(serial):
+    if serial and (_TCP_SERIAL_RE.match(serial) or _MDNS_SERIAL_RE.search(serial)):
         return "tcp"
     return "usb"
 
@@ -252,6 +258,39 @@ class Adb:
     def disconnect(self, endpoint: str) -> None:
         """Drop a TCP endpoint; missing endpoints are not an error."""
         self.run("disconnect", endpoint, check=False, timeout=10.0)
+
+    def mdns_services(self) -> str:
+        """Raw ``adb mdns services`` output."""
+        return self.run("mdns", "services", timeout=10.0).stdout or ""
+
+    def pair(self, endpoint: str, code: str, *, timeout: float = 30.0) -> None:
+        """``adb pair host:port``, feeding the code on stdin.
+
+        The code never appears in argv, logs or error messages.
+        """
+        endpoint = endpoint.strip()
+        code = code.strip()
+        if not _TCP_SERIAL_RE.match(endpoint):
+            raise DeviceError("invalid pairing address (expected host:port)")
+        if not _PAIRING_CODE_RE.match(code):
+            raise DeviceError("the pairing code must be exactly 6 digits")
+        try:
+            result = subprocess.run(
+                [str(self.adb_path), "pair", endpoint],
+                input=code + "\n",
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise AdbError(f"adb pair timed out: {endpoint}") from None
+        except OSError as exc:
+            raise AdbError(f"could not run adb: {exc}") from exc
+        output = f"{result.stdout or ''}\n{result.stderr or ''}"
+        if result.returncode != 0 or "Successfully paired" not in output:
+            detail = output.replace(code, "******").strip()
+            raise DeviceError(f"pairing with {endpoint} failed: {detail}")
 
     def wlan_ipv4(self) -> str | None:
         """Return the phone's Wi-Fi address without assuming an interface."""

@@ -16,12 +16,16 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QPushButton,
     QRadioButton,
@@ -34,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from ..adb import Adb, TransportManager, cache_root, ensure_adb
 from ..adb.device import Device, transport_of
+from ..adb.discovery import Discovery, Found, discover
 from ..audio_sink import audio_output_devices
 from ..config import STREAM_PROFILES, SessionConfig
 from ..errors import MirrorScreenError
@@ -127,6 +132,53 @@ def describe_device(device: Device) -> tuple[str, str]:
     return device.display_name, f"{link} · {device.state}"
 
 
+def describe_found(item: Found) -> str:
+    """One list line for a network search result."""
+    if item.kind == "pairing":
+        kind = "chờ ghép đôi (bấm đúp)"
+    elif item.source == "scan":
+        kind = "mở cổng gỡ lỗi"
+    else:
+        kind = "gỡ lỗi không dây"
+    return " — ".join(part for part in (item.name, item.endpoint, kind) if part)
+
+
+class PairingDialog(QDialog):
+    """Ask for the address and code from the phone's pairing screen."""
+
+    def __init__(self, endpoint: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Ghép đôi điện thoại")
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+
+        steps = QLabel(
+            "Trên điện thoại: Tùy chọn nhà phát triển → Gỡ lỗi không dây → "
+            "Ghép nối thiết bị bằng mã ghép nối. Nhập địa chỉ và mã đang hiện."
+        )
+        steps.setWordWrap(True)
+        layout.addWidget(steps)
+
+        form = QFormLayout()
+        self.address = QLineEdit(endpoint)
+        self.address.setPlaceholderText("IP:cổng ghép đôi")
+        form.addRow("Địa chỉ", self.address)
+        self.code = QLineEdit()
+        self.code.setMaxLength(6)
+        self.code.setPlaceholderText("6 chữ số")
+        form.addRow("Mã ghép đôi", self.code)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox()
+        buttons.addButton("Ghép đôi", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton("Hủy", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        if endpoint:
+            self.code.setFocus()
+
+
 class MainWindow(QMainWindow):
     """Primary desktop control window that owns the application session lifetime."""
 
@@ -136,6 +188,8 @@ class MainWindow(QMainWindow):
     # the GUI thread.
     _devices_scanned = Signal(list)
     _wireless_finished = Signal(str, str)  # endpoint, error
+    _search_finished = Signal(object)  # Discovery
+    _pairing_finished = Signal(str)  # error, empty on success
 
     def __init__(
         self, config: SessionConfig | None = None, parent: QWidget | None = None
@@ -147,6 +201,10 @@ class MainWindow(QMainWindow):
         self._scan_running = False
         self._devices: list[Device] = []
         self._state: WindowState = "idle"
+        self._search_cancel = threading.Event()
+        self._found: list[Found] = []
+        self._search_running = False
+        self._searched = False
 
         self.setWindowTitle("Mirror Screen")
         self.setMinimumWidth(520)
@@ -178,6 +236,8 @@ class MainWindow(QMainWindow):
         self._seed_from_config()
         self._wire_signals()
         self._load_cached_endpoint()
+        # An address that will be used must be visible.
+        self.manual_toggle.setChecked(bool(self.tcp_host.text()))
         self._update_transport_visibility()
 
         self._scan_timer = QTimer(self)
@@ -330,17 +390,44 @@ class MainWindow(QMainWindow):
         wifi = QVBoxLayout(self.wifi_row)
         wifi.setContentsMargins(0, 0, 0, 0)
         wifi.setSpacing(4)
-        wifi_line = QHBoxLayout()
-        self.tcp_host = QLineEdit(self.config.tcp_host or "")
-        self.tcp_host.setPlaceholderText("Địa chỉ IP, ví dụ 192.168.x.x:5555")
-        wifi_line.addWidget(self.tcp_host, stretch=1)
+        self.found_list = QListWidget()
+        self.found_list.setMinimumHeight(96)
+        self.found_list.setMaximumHeight(140)
+        self.found_list.setAccessibleName("Điện thoại tìm thấy trong mạng")
+        self.found_list.itemClicked.connect(self._on_found_selected)
+        self.found_list.itemActivated.connect(self._on_found_activated)
+        wifi.addWidget(self.found_list)
+        self._show_list_message("Chọn “Tìm lại” để quét mạng.")
+
+        search_line = QHBoxLayout()
+        self.search_btn = QPushButton("Tìm lại")
+        self.search_btn.setToolTip("Quét lại mạng mà máy tính đang kết nối")
+        self.search_btn.clicked.connect(self.search_network)
+        search_line.addWidget(self.search_btn)
+        self.pair_btn = QPushButton("Ghép đôi…")
+        self.pair_btn.setToolTip("Dùng mã 6 số của Gỡ lỗi không dây (Android 11+)")
+        self.pair_btn.clicked.connect(self.open_pairing)
+        search_line.addWidget(self.pair_btn)
         self.setup_wireless_btn = QPushButton("Bật Wi-Fi qua cáp")
         self.setup_wireless_btn.setToolTip(
             "Cắm cáp một lần, ứng dụng sẽ bật chế độ không dây và nhớ địa chỉ"
         )
         self.setup_wireless_btn.clicked.connect(self.setup_wireless)
-        wifi_line.addWidget(self.setup_wireless_btn)
-        wifi.addLayout(wifi_line)
+        search_line.addWidget(self.setup_wireless_btn)
+        search_line.addStretch()
+        wifi.addLayout(search_line)
+
+        self.manual_toggle = QPushButton("Nhập địa chỉ thủ công")
+        self.manual_toggle.setCheckable(True)
+        self.manual_toggle.setSizePolicy(
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        )
+        wifi.addWidget(self.manual_toggle)
+        self.tcp_host = QLineEdit(self.config.tcp_host or "")
+        self.tcp_host.setPlaceholderText("Địa chỉ IP, ví dụ 192.168.x.x:5555")
+        self.tcp_host.hide()
+        wifi.addWidget(self.tcp_host)
+        self.manual_toggle.toggled.connect(self._set_manual_visible)
         self.wifi_hint = QLabel(
             "Lần đầu dùng Wi-Fi: cắm cáp, bấm “Bật Wi-Fi qua cáp”, rồi rút cáp ra."
         )
@@ -510,6 +597,8 @@ class MainWindow(QMainWindow):
     def _wire_signals(self) -> None:
         self._devices_scanned.connect(self._update_device_list)
         self._wireless_finished.connect(self._on_wireless_finished)
+        self._search_finished.connect(self._on_search_finished)
+        self._pairing_finished.connect(self._on_pairing_finished)
         self._transport_group.buttonToggled.connect(self._on_transport_changed)
         self._mode_group.buttonClicked.connect(self._on_mode_clicked)
         self.link_quality.currentIndexChanged.connect(self._on_quality_selected)
@@ -574,6 +663,8 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         self.scan_devices()
         self._scan_timer.start()
+        if self.selected_transport() == "tcp" and not self._searched:
+            self.search_network()
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
@@ -660,6 +751,9 @@ class MainWindow(QMainWindow):
         if not checked:
             return
         self._update_transport_visibility()
+        # Only a window the person can see may start scanning their network.
+        if self.selected_transport() == "tcp" and self.isVisible():
+            self.search_network()
         if self._quality_chosen_by_user:
             return
         # Follow the connection with the matching measured profile.
@@ -700,6 +794,115 @@ class MainWindow(QMainWindow):
         self.transport_tcp.setChecked(True)
         self.set_status_text(f"Wi-Fi đã sẵn sàng ({endpoint}). Bạn có thể rút cáp.")
         self.scan_devices()
+
+    # -- network search & pairing ---------------------------------------------
+    def search_network(self) -> None:
+        """Look for phones on this computer's network in the background."""
+        if self._search_running:
+            return
+        self._search_running = self._searched = True
+        self.search_btn.setEnabled(False)
+        self._show_list_message("Đang tìm điện thoại trong mạng…")
+        self._search_cancel = cancel = threading.Event()
+
+        def _worker() -> None:
+            try:
+                adb = Adb(ensure_adb(self.config.adb_path))
+                result = discover(
+                    adb.mdns_services, self.config.tcp_port, cancel=cancel
+                )
+            except MirrorScreenError as exc:
+                log.warning("network search failed: %s", exc)
+                result = Discovery(errors=[str(exc)])
+            if not cancel.is_set():
+                self._search_finished.emit(result)
+
+        threading.Thread(target=_worker, name="network-search", daemon=True).start()
+
+    def _show_list_message(self, text: str) -> None:
+        self.found_list.clear()
+        self.found_list.setWordWrap(True)
+        item = QListWidgetItem(text)
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        self.found_list.addItem(item)
+
+    def _on_search_finished(self, result: Discovery) -> None:
+        self._search_running = False
+        self.search_btn.setEnabled(self._state == "idle")
+        self._found = list(result.found)
+        if not self._found:
+            if result.subnet:
+                reason = f"Không thấy điện thoại trong mạng {result.subnet}."
+            else:
+                reason = "Máy tính chưa có mạng nội bộ để quét."
+            detail = f"\nChi tiết: {'; '.join(result.errors)}" if result.errors else ""
+            self._show_list_message(
+                f"{reason}\nBật Gỡ lỗi không dây trên điện thoại, cùng Wi-Fi với "
+                f"máy tính, rồi bấm “Tìm lại”.{detail}"
+            )
+            return
+        self.found_list.clear()
+        for found in self._found:
+            item = QListWidgetItem(describe_found(found))
+            item.setData(Qt.ItemDataRole.UserRole, found.endpoint)
+            item.setData(Qt.ItemDataRole.UserRole + 1, found.kind)
+            self.found_list.addItem(item)
+            if found.kind == "connect" and found.endpoint == self.tcp_host.text():
+                self.found_list.setCurrentItem(item)
+
+    def _on_found_selected(self, item: QListWidgetItem) -> None:
+        endpoint = item.data(Qt.ItemDataRole.UserRole)
+        if not endpoint or item.data(Qt.ItemDataRole.UserRole + 1) != "connect":
+            return
+        self.tcp_host.setText(endpoint)
+        # A previously picked cable device would override the address.
+        self.device_combo.setCurrentIndex(0)
+        self.set_status_text(f"Đã chọn {endpoint}. Bấm “Bắt đầu mirror”.")
+
+    def _on_found_activated(self, item: QListWidgetItem) -> None:
+        # Pairing opens a dialog, so it waits for a double click or Enter.
+        if item.data(Qt.ItemDataRole.UserRole + 1) == "pairing":
+            self.open_pairing(item.data(Qt.ItemDataRole.UserRole))
+        else:
+            self._on_found_selected(item)
+
+    def _set_manual_visible(self, visible: bool) -> None:
+        self.tcp_host.setVisible(visible)
+        self.adjustSize()
+
+    def open_pairing(self, endpoint: object = "") -> None:
+        # ``clicked`` passes a bool; fall back to an announced pairing screen.
+        if not isinstance(endpoint, str) or not endpoint:
+            endpoint = next(
+                (f.endpoint for f in self._found if f.kind == "pairing"), ""
+            )
+        dialog = PairingDialog(endpoint, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.pair_device(dialog.address.text(), dialog.code.text())
+
+    def pair_device(self, endpoint: str, code: str) -> None:
+        self.set_status_text("Đang ghép đôi…")
+        self.pair_btn.setEnabled(False)
+
+        def _worker() -> None:
+            try:
+                Adb(ensure_adb(self.config.adb_path)).pair(endpoint, code)
+                self._pairing_finished.emit("")
+            except MirrorScreenError as exc:
+                self._pairing_finished.emit(str(exc))
+
+        threading.Thread(target=_worker, name="pairing", daemon=True).start()
+
+    def _on_pairing_finished(self, error: str) -> None:
+        self.pair_btn.setEnabled(self._state == "idle")
+        if error:
+            self.show_error(
+                "Không ghép đôi được. Mở lại màn hình mã ghép nối trên điện thoại "
+                f"rồi thử lại.\nChi tiết: {error}"
+            )
+            return
+        self.error_banner.hide()
+        self.search_network()
 
     def _load_cached_endpoint(self) -> None:
         try:
@@ -906,6 +1109,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         """Closing main window requests session stop and application exit."""
         self._scan_timer.stop()
+        self._search_cancel.set()
         self.stop_requested.emit()
         super().closeEvent(event)
 

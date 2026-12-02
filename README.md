@@ -83,6 +83,24 @@ Mirror Screen supports wireless mirroring using ADB over TCP/IP:
    mirror-screen --disconnect-wireless
    ```
 
+#### Find a phone on your network
+
+In the app choose **Wi-Fi**: it searches once and lists the phones it sees; click one to select it (**Tìm lại** repeats the search). From the command line:
+
+```bash
+mirror-screen devices --scan
+```
+
+The search asks adb's mDNS browser and probes TCP port 5555 (or `--tcp` port) across the `/24` of up to two private LAN addresses (VPN, virtual and link-local adapters are skipped). The app searches when you choose Wi-Fi; the CLI only with `--scan`; on managed networks a port scan may be flagged. It will not find phones behind router client isolation or on another subnet.
+
+Android 11+ **Wireless debugging** needs pairing once. Open *Pair device with pairing code* on the phone, then use **Ghép đôi…** in the app, or:
+
+```bash
+mirror-screen devices --pair <HOST>:<PAIRING_PORT>
+```
+
+The connection port differs from the pairing port and changes after a phone reboot, so search again if a remembered address stops working.
+
 *Caveats*: A phone reboot restarts `adbd` in USB-only mode; connect the USB cable once to re-run `--enable-wireless`. 5 GHz Wi-Fi is strongly recommended over 2.4 GHz for minimal latency and packet jitter.
 
 #### Measured stream profiles (Samsung SM-A176B baseline)

@@ -30,6 +30,14 @@ rm -rf "$ROOT_DIR/build" "$ROOT_DIR/dist"
     --specpath "$ROOT_DIR/build" \
     "$ROOT_DIR/packaging/macos_entry.py"
 
+# macOS asks before an app may reach the local network (device search, Wi-Fi).
+APP_PATH="$ROOT_DIR/dist/Mirror Screen.app"
+plutil -replace NSLocalNetworkUsageDescription \
+    -string "Mirror Screen looks for your Android phone on the local network." \
+    "$APP_PATH/Contents/Info.plist"
+# Editing Info.plist invalidates PyInstaller's ad-hoc signature.
+codesign --force --deep --sign - "$APP_PATH"
+
 ARCH="$(uname -m)"
 ZIP_PATH="$ROOT_DIR/dist/Mirror-Screen-macos-$ARCH.zip"
 CHECKSUM_PATH="$ROOT_DIR/dist/SHA256SUMS.txt"
