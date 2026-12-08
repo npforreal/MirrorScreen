@@ -251,6 +251,11 @@ class MainWindow(QMainWindow):
         apply_title_style(title)
         row.addWidget(title)
         row.addStretch()
+        self.live_badge = QLabel("")
+        self.live_badge.setWordWrap(True)
+        apply_pill_badge_style(self.live_badge, "success")
+        self.live_badge.hide()
+        row.addWidget(self.live_badge)
         self._status_dot = QLabel()
         row.addWidget(self._status_dot)
         self._show_status("idle")
@@ -483,6 +488,7 @@ class MainWindow(QMainWindow):
 
     def _build_advanced_panel(self) -> QWidget:
         self.advanced_panel = QWidget()
+        c = self.config
         form = QFormLayout(self.advanced_panel)
         form.setContentsMargins(18, 0, 0, 0)
         form.setVerticalSpacing(8)
@@ -538,6 +544,17 @@ class MainWindow(QMainWindow):
         self.schedule_repaint = QCheckBox("Vẽ trên luồng riêng (thử khi hình bị giật)")
         form.addRow("", self.schedule_repaint)
 
+        self.discord_presence = QCheckBox("Hiện ứng dụng đang chiếu trên Discord")
+        self.discord_presence.setToolTip(
+            "Chỉ gửi trạng thái qua socket IPC local; bỏ qua êm nếu Discord không mở."
+        )
+        self.discord_presence.setChecked(c.discord_presence)
+        form.addRow("Discord", self.discord_presence)
+        self.discord_client_id = QLineEdit(c.discord_client_id)
+        self.discord_client_id.setPlaceholderText("Client ID (để trống thì không gửi)")
+        self.discord_client_id.setMinimumWidth(190)
+        form.addRow("", self.discord_client_id)
+
         self.advanced_panel.hide()
         return self.advanced_panel
 
@@ -582,6 +599,8 @@ class MainWindow(QMainWindow):
             self.lock_aspect_ratio.setChecked(c.lock_aspect_ratio)
             self.show_palette.setChecked(c.show_palette)
             self.schedule_repaint.setChecked(c.render_thread)
+            self.discord_presence.setChecked(c.discord_presence)
+            self.discord_client_id.setText(c.discord_client_id)
             profile = profile_matching(c)
             self.link_quality.setCurrentIndex(
                 max(self.link_quality.findData(profile), 0)
@@ -612,6 +631,9 @@ class MainWindow(QMainWindow):
         """Update window UI state and banner."""
         self._state = state
         self._show_status(state)
+        if state != "streaming":
+            self.live_badge.hide()
+            self.live_badge.setText("")
 
         busy = state in {"connecting", "stopping"}
         for widget in self.centralWidget().findChildren(QWidget):
@@ -646,6 +668,21 @@ class MainWindow(QMainWindow):
 
     def set_status_text(self, text: str) -> None:
         self.status_strip.setText(text)
+
+    def set_streaming_app(self, app_name: str, device_name: str = "") -> None:
+        """Badge showing what is on the phone while a session is streaming.
+
+        Called by the session owner whenever the foreground app changes; an
+        empty name restores the ordinary header (also on stop and on error).
+        """
+        if not app_name:
+            self.live_badge.hide()
+            self.live_badge.setText("")
+            return
+        parts = [app_name, device_name] if device_name else [app_name]
+        self.live_badge.setText(" · ".join(part for part in parts if part))
+        apply_pill_badge_style(self.live_badge, "success")
+        self.live_badge.show()
 
     def select_profile(self, name: str) -> None:
         """Choose a stream profile by id, as a person would from the list."""
@@ -833,6 +870,11 @@ class MainWindow(QMainWindow):
         if not self._found:
             if result.subnet:
                 reason = f"Không thấy điện thoại trong mạng {result.subnet}."
+            elif result.link_local:
+                reason = (
+                    "Máy tính chỉ có địa chỉ 169.254.x.x: chưa nhận IP từ router/DHCP. "
+                    "Hãy nối vào Wi-Fi hoặc cáp có DHCP rồi bấm “Tìm lại”."
+                )
             else:
                 reason = "Máy tính chưa có mạng nội bộ để quét."
             detail = f"\nChi tiết: {'; '.join(result.errors)}" if result.errors else ""
@@ -1084,6 +1126,8 @@ class MainWindow(QMainWindow):
             clean_window=self.clean_window.isChecked(),
             lock_aspect_ratio=self.lock_aspect_ratio.isChecked(),
             show_palette=self.show_palette.isChecked(),
+            discord_presence=self.discord_presence.isChecked(),
+            discord_client_id=self.discord_client_id.text().strip(),
         )
         if profile in STREAM_PROFILES:
             # The preset also carries the audio bitrate measured for it.

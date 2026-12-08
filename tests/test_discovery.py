@@ -240,3 +240,79 @@ def test_lan_addresses_skip_vpn_link_local_and_cap_networks():
         make("en5", "172.16.0.2"),
     ]
     assert discovery.lan_addresses(interfaces) == ["192.168.0.2", "10.0.0.2"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "vEthernet (WSL)",
+        "vEthernet (Default Switch)",
+        "Hyper-V Virtual Ethernet Adapter",
+        "VMware Virtual Ethernet Adapter for VMnet8",
+        "VirtualBox Host-Only Ethernet Adapter",
+        "TAP-Windows Adapter V9",
+        "OpenVPN Wintun",
+        "WireGuard Tunnel",
+        "Cisco AnyConnect Secure Mobility Client",
+        "NordVPN Tap Adapter",
+        "utun4",
+        "wg0",
+        "docker0",
+    ],
+)
+def test_virtual_adapter_names_are_recognised(name):
+    assert discovery.is_virtual_interface(name), name
+
+
+@pytest.mark.parametrize("name", ["Wi-Fi", "Ethernet", "en0", "wlan0", "eth0"])
+def test_real_adapter_names_are_kept(name):
+    assert not discovery.is_virtual_interface(name), name
+
+
+def test_windows_virtual_adapters_do_not_take_a_scan_slot():
+    make = discovery.Interface
+    # Reuse the placeholder addresses already present in this file: every
+    # virtual adapter must be dropped before the two-network cap is applied.
+    interfaces = [
+        make("vEthernet (WSL)", "172.16.0.2"),
+        make("Hyper-V Virtual Ethernet Adapter", "192.168.5.2"),
+        make("VMware Virtual Ethernet Adapter for VMnet8", "192.168.0.3"),
+        make("VirtualBox Host-Only Ethernet Adapter", "192.168.5.2"),
+        make("TAP-Windows Adapter V9", "10.8.0.2"),
+        make("Wi-Fi", "192.168.0.2"),
+    ]
+    assert discovery.lan_addresses(interfaces) == ["192.168.0.2"]
+
+
+def test_link_local_addresses_are_collected_but_not_scanned():
+    make = discovery.Interface
+    interfaces = [
+        make("en0", "169.254.3.4"),
+        make("lo0", "169.254.1.1", loopback=True),
+        make("en1", "192.168.1.20"),
+    ]
+    assert discovery.link_local_addresses(interfaces) == ["169.254.3.4"]
+    assert discovery.lan_addresses(interfaces) == ["192.168.1.20"]
+
+
+def test_discover_reports_link_local_without_a_subnet():
+    result = discovery.discover(
+        lambda: "",
+        5555,
+        interfaces=lambda: [discovery.Interface("en0", "169.254.3.4")],
+        scan=lambda *a, **k: pytest.fail("link-local must never be scanned"),
+    )
+    assert result.link_local == ["169.254.3.4"]
+    assert result.subnet is None
+
+
+def test_link_local_search_explains_the_missing_dhcp_lease(qapp):
+    window = main_window.MainWindow()
+    window._on_search_finished(
+        discovery.Discovery(
+            link_local=["169.254.3.4"], errors=["scan: no private IPv4 network"]
+        )
+    )
+    text = window.found_list.item(0).text()
+    assert "169.254" in text and "DHCP" in text
+    window.close()

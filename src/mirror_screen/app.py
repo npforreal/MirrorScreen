@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import chain, repeat
 from pathlib import Path
@@ -18,10 +19,12 @@ from PySide6.QtWidgets import QApplication
 
 from .adb import Adb, TransportManager, cache_root, ensure_adb
 from .adb.device import transport_of
+from .adb.foreground import ForegroundWatcher, adb_app_name
 from .audio import AudioStats, AudioWorker
 from .audio_sink import QtAudioSink
 from .config import SessionConfig
 from .control_channel import ControlChannel
+from .discord import DiscordPresence
 from .errors import MirrorScreenError
 from .scrcpy import ScrcpyServer, ServerSession, ensure_server_jar
 from .ui.main_window import MainWindow
@@ -176,6 +179,27 @@ class SessionRunner(QObject):
     @property
     def device_name(self) -> str:
         return self._device_name
+
+    @property
+    def serial(self) -> str | None:
+        """The serial resolved for the live session, or ``None`` before it."""
+        with self._lock:
+            return self._serial
+
+    def foreground_app_name(self) -> str:
+        """Foreground app label for the *current* device, off the GUI thread.
+
+        The serial is read on every poll, so a reconnected or reselected device
+        is followed without rebuilding the watcher.
+        """
+        serial = self.serial
+        if not serial:
+            return ""
+        try:
+            return adb_app_name(Adb(self._adb_path, serial))
+        except Exception as exc:  # noqa: BLE001 - presence is never fatal
+            log.debug("could not read foreground app: %s", exc)
+            return ""
 
     def stats(self) -> PipelineStats | None:
         """Live counters, or ``None`` when no stream is running."""
@@ -464,6 +488,98 @@ class _GuiCallback(QObject):
         self._callback(message)
 
 
+class _PresencePublisher:
+    """Serialize Discord IPC work on one background thread.
+
+    Both the handshake and the updates touch a local socket that can belong to
+    another process, so they must never run on the Qt GUI thread.
+    """
+
+    def __init__(self, presence: DiscordPresence) -> None:
+        self._presence: DiscordPresence | None = presence
+        self._pool = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="discord-presence"
+        )
+
+    def connect(self) -> None:
+        self._pool.submit(self._connect)
+
+    def publish(self, app: str, device: str, transport: str | None) -> None:
+        if app and device:
+            self._pool.submit(self._update, app, device, transport)
+
+    def close(self) -> None:
+        presence, self._presence = self._presence, None
+        if presence is not None:
+            self._pool.submit(presence.close)
+        # Never wait on a socket another process owns: queued tasks still run.
+        self._pool.shutdown(wait=False)
+
+    def _connect(self) -> None:
+        presence = self._presence
+        if presence is not None:
+            presence.connect()
+
+    def _update(self, app: str, device: str, transport: str | None) -> None:
+        presence = self._presence
+        if presence is not None:
+            presence.update(app, device, transport=transport)
+
+
+class _PresenceBridge(QObject):
+    """GUI-thread slots for presence signals emitted by worker threads.
+
+    A plain callable connected to a Signal has no thread affinity and runs in
+    the emitting thread; a QObject slot with GUI affinity is queued by Qt.
+    """
+
+    def __init__(
+        self,
+        app: QApplication,
+        control: MainWindow,
+        window: MirrorWindow,
+        runner: SessionRunner,
+        publisher: _PresencePublisher | None,
+        parent: QObject,
+    ) -> None:
+        super().__init__(parent)
+        self._app = app
+        self._control = control
+        self._window = window
+        self._runner = runner
+        self._publisher = publisher
+        self._active = True
+        self._app_name = ""
+
+    def deactivate(self) -> None:
+        """Ignore signals already queued when the session is torn down."""
+        self._active = False
+
+    @Slot(str)
+    def device_ready(self, name: str) -> None:
+        if not self._active:
+            return
+        self._window.set_device_name(name)
+        self._control.set_streaming_app(self._app_name, name)
+        self._publish(name)
+
+    @Slot(str)
+    def app_changed(self, name: str) -> None:
+        if not self._active:
+            return
+        self._app_name = name
+        self._window.set_app_name(name)
+        self._control.set_streaming_app(name, self._runner.device_name)
+        self._app.setApplicationDisplayName(
+            f"Mirror Screen — {name}" if name else "Mirror Screen"
+        )
+        self._publish(self._runner.device_name)
+
+    def _publish(self, device: str) -> None:
+        if self._publisher is not None:
+            self._publisher.publish(self._app_name, device, self._runner.transport)
+
+
 def run(config: SessionConfig, *, progress=None) -> int:
     """Run a full mirroring session; returns a process exit code."""
     config.validate()
@@ -522,6 +638,24 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
     widget: VideoWidget | None = None
     failure_bridge: _GuiCallback | None = None
     tracer: QTimer | None = None
+    watcher: ForegroundWatcher | None = None
+    publisher: _PresencePublisher | None = None
+    bridge: _PresenceBridge | None = None
+
+    def release_presence() -> None:
+        """Stop app polling and Discord publishing; restore the app identity."""
+        nonlocal watcher, publisher, bridge
+        if bridge is not None:
+            bridge.deactivate()
+            bridge = None
+        if watcher is not None:
+            watcher.stop_nowait()
+            watcher = None
+        if publisher is not None:
+            publisher.close()
+            publisher = None
+        control.set_streaming_app("", "")
+        app.setApplicationDisplayName("Mirror Screen")
 
     def start_stream() -> None:
         nonlocal mailbox, runner, window, resolver, resolver_thread
@@ -547,6 +681,7 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
 
     def open_stream(adb_path: Path, jar: Path) -> None:
         nonlocal mailbox, runner, window, widget, failure_bridge, tracer
+        nonlocal watcher, publisher, bridge
         selected = control.build_config()
         active_mailbox = FrameMailbox()
         active_runner = SessionRunner(
@@ -566,12 +701,30 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
             metrics_provider=_palette_metrics_provider(active_runner, active_mailbox),
             on_close=stream_closed,
         )
+
+        # Presence is best effort: no client id (or no Discord) is a no-op.
+        active_publisher: _PresencePublisher | None = None
+        if selected.discord_presence and selected.discord_client_id.strip():
+            active_publisher = _PresencePublisher(
+                DiscordPresence(selected.discord_client_id)
+            )
+            active_publisher.connect()
+
+        active_bridge = _PresenceBridge(
+            app, control, active_window, active_runner, active_publisher, app
+        )
+        active_watcher = ForegroundWatcher(active_runner.foreground_app_name)
+        active_watcher.app_changed.connect(active_bridge.app_changed)
+        bridge = active_bridge
+        watcher = active_watcher
+        publisher = active_publisher
+
         mailbox = active_mailbox
         runner = active_runner
         widget = active_widget
         window = active_window
         active_runner.frame_ready.connect(active_widget.refresh)
-        active_runner.device_ready.connect(active_window.set_device_name)
+        active_runner.device_ready.connect(active_bridge.device_ready)
         active_runner.session_changed.connect(active_widget.set_video_size)
         active_runner.session_changed.connect(active_window.on_video_session)
         active_runner.stream_state.connect(active_window.show_overlay)
@@ -584,9 +737,11 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
         active_runner.startup_failed.connect(failure_bridge.call)
         active_window.resize(*_DEFAULT_WINDOW)
         control.set_state("streaming", "Đang mirror")
+        control.set_streaming_app("", "")
         control.hide()
         active_window.show()
         active_runner.start_async()
+        active_watcher.start()
         if tracer is not None:
             tracer.stop()
         tracer = _install_tracer(
@@ -603,6 +758,7 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
         """Return to the control panel when async session startup fails."""
         nonlocal window, runner
         _stop_tracer()
+        release_presence()
         if runner is not None:
             runner.stop()
         if window is not None:
@@ -615,6 +771,7 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
     def stream_closed() -> None:
         nonlocal window, runner
         _stop_tracer()
+        release_presence()
         if runner is not None:
             runner.stop()
         if window is not None:
@@ -638,6 +795,7 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
     # for us when a window closes.
     def shutdown() -> None:
         _stop_tracer()
+        release_presence()
         if resolver is not None:
             resolver.stop()
         if resolver_thread is not None and resolver_thread.is_alive():

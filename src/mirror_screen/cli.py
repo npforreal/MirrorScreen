@@ -404,6 +404,25 @@ def _add_window_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="prefer a dedicated rendering thread when available",
     )
+    presence_grp = window.add_mutually_exclusive_group()
+    presence_grp.add_argument(
+        "--discord-presence",
+        dest="discord_presence",
+        action="store_true",
+        default=None,
+        help="show the mirrored app as Discord Rich Presence (default)",
+    )
+    presence_grp.add_argument(
+        "--no-discord-presence",
+        dest="discord_presence",
+        action="store_false",
+        help="never publish anything to Discord",
+    )
+    window.add_argument(
+        "--discord-client-id",
+        default="",
+        help="Discord application id for Rich Presence; empty disables it",
+    )
 
 
 def _config_from_args(args: argparse.Namespace) -> SessionConfig:
@@ -462,6 +481,10 @@ def _config_from_args(args: argparse.Namespace) -> SessionConfig:
         lock_aspect_ratio=True
         if getattr(args, "lock_aspect_ratio", None) is None
         else bool(getattr(args, "lock_aspect_ratio", True)),
+        discord_presence=True
+        if getattr(args, "discord_presence", None) is None
+        else bool(getattr(args, "discord_presence", True)),
+        discord_client_id=(getattr(args, "discord_client_id", "") or "").strip(),
     )
     link_quality = getattr(args, "link_quality", None)
     if getattr(args, "command", None) == "ui" and link_quality:

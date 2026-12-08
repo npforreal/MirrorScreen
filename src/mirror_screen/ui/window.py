@@ -62,6 +62,7 @@ class MirrorWindow(QMainWindow):
         self._widget = widget
         self._config = config
         self._device_name = device_name
+        self._app_name = ""
         self._commands = commands
         self._stats_provider = stats_provider
         self._metrics_provider = metrics_provider
@@ -514,9 +515,19 @@ class MirrorWindow(QMainWindow):
         self._device_name = name
         self._refresh_title()
 
+    def set_app_name(self, name: str) -> None:
+        """Show the foreground app ahead of the device in the window title."""
+        self._app_name = name
+        self._refresh_title()
+
     def _refresh_title(self) -> None:
-        """Short title: device, plus live fps when a figure exists."""
-        title = f"Mirror Screen — {self._device_name}"
+        """Short title: app + device, plus live fps when a figure exists."""
+        subject = (
+            f"{self._app_name} · {self._device_name}"
+            if self._app_name
+            else self._device_name
+        )
+        title = f"Mirror Screen — {subject}"
         if self._metrics_provider is not None:
             try:
                 metrics = self._metrics_provider()

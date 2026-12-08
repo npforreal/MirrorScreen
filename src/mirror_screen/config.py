@@ -178,6 +178,10 @@ class SessionConfig:
     """Lock window aspect ratio to match video geometry, eliminating letterbox bars."""
     show_palette: bool = True
     """Show the companion Qt.Tool telemetry palette beside the stream window."""
+    discord_presence: bool = True
+    """Best-effort Rich Presence publishing; never blocks or fails a session."""
+    discord_client_id: str = ""
+    """Discord application id. Empty means there is nothing to publish to."""
 
     @property
     def scheduled_repaint(self) -> bool:
@@ -271,6 +275,13 @@ class SessionConfig:
             raise ValueError(f"unsupported color matrix: {self.color_matrix!r}")
         if self.color_range not in {"auto", "limited", "full"}:
             raise ValueError(f"unsupported color range: {self.color_range!r}")
+
+        if not isinstance(self.discord_client_id, str):
+            raise TypeError("discord_client_id must be a string")
+        client_id = self.discord_client_id.strip()
+        # Empty is the default and simply disables publishing.
+        if client_id and not client_id.isalnum():
+            raise ValueError("discord_client_id must contain only letters and digits")
 
         for key, value in self.video_codec_options:
             if not _CODEC_OPTION_RE.match(key):
