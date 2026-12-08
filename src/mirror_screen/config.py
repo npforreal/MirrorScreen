@@ -21,6 +21,13 @@ DEFAULT_VIDEO_BIT_RATE = 32_000_000
 #: The scrcpy server defaults to 128 kbps; the measured USB profile uses 320.
 DEFAULT_AUDIO_BIT_RATE = 320_000
 
+#: Shipped Discord application id for Rich Presence. This is a public client id,
+#: not a secret; the project owner explicitly approved it as the default on
+#: 2026-12-08. Users can override it in Settings or with --discord-client-id.
+# TODO(debt): user-approved shipped id (AGENTS.md normally forbids hardcoded
+# ids); revisit if the Discord application changes owner or is re-registered.
+DEFAULT_DISCORD_CLIENT_ID = "1579717140205015103"
+
 #: Stream profiles are transport-aware presets. ``native_usb`` and
 #: ``native_wifi`` reproduce the profiles measured with the reference
 #: ``scrcpy/`` scripts; the remaining entries are conservative fallbacks.
@@ -180,8 +187,8 @@ class SessionConfig:
     """Show the companion Qt.Tool telemetry palette beside the stream window."""
     discord_presence: bool = True
     """Best-effort Rich Presence publishing; never blocks or fails a session."""
-    discord_client_id: str = ""
-    """Discord application id. Empty means there is nothing to publish to."""
+    discord_client_id: str = DEFAULT_DISCORD_CLIENT_ID
+    """Discord application id; empty disables publishing."""
 
     @property
     def scheduled_repaint(self) -> bool:
@@ -279,7 +286,7 @@ class SessionConfig:
         if not isinstance(self.discord_client_id, str):
             raise TypeError("discord_client_id must be a string")
         client_id = self.discord_client_id.strip()
-        # Empty is the default and simply disables publishing.
+        # Empty is allowed and simply disables publishing.
         if client_id and not client_id.isalnum():
             raise ValueError("discord_client_id must contain only letters and digits")
 

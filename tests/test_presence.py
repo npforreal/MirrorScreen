@@ -7,7 +7,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from mirror_screen import cli
 from mirror_screen.app import _PresenceBridge
-from mirror_screen.config import SessionConfig
+from mirror_screen.config import DEFAULT_DISCORD_CLIENT_ID, SessionConfig
+from mirror_screen.settings import SavedSettings, load_settings, save_settings
 from mirror_screen.ui.main_window import MainWindow
 from mirror_screen.ui.stream_palette import PaletteMetrics
 from mirror_screen.ui.window import MirrorWindow
@@ -129,3 +130,45 @@ def test_empty_client_id_is_valid_and_disables_publishing():
     config.validate()
     assert config.discord_presence is True
     assert config.discord_client_id == ""
+
+
+def test_cli_uses_the_shipped_client_id_by_default():
+    config = cli._config_from_args(cli.build_parser().parse_args(["run"]))
+    assert config.discord_presence is True
+    assert config.discord_client_id == DEFAULT_DISCORD_CLIENT_ID
+
+
+def test_cli_explicit_empty_client_id_disables_publishing():
+    config = cli._config_from_args(
+        cli.build_parser().parse_args(["run", "--discord-client-id", ""])
+    )
+    assert config.discord_client_id == ""
+
+
+def test_cli_applies_saved_presence_only_without_flags(tmp_path):
+    save_settings(tmp_path, discord_presence=False, discord_client_id="saved1")
+    parser = cli.build_parser()
+
+    args = parser.parse_args(["run"])
+    args.cache_dir = tmp_path
+    config = cli._config_from_args(args)
+    cli._apply_saved_presence(config, args)
+    assert config.discord_presence is False
+    assert config.discord_client_id == "saved1"
+
+    args = parser.parse_args(["run", "--discord-client-id", "cli1"])
+    args.cache_dir = tmp_path
+    config = cli._config_from_args(args)
+    cli._apply_saved_presence(config, args)
+    assert config.discord_client_id == "cli1"
+
+
+def test_start_persists_presence_choices(qapp, tmp_path):
+    window = MainWindow(SessionConfig(cache_dir=tmp_path))
+    try:
+        window.discord_presence.setChecked(False)
+        window.discord_client_id.setText("cli1")
+        window._on_action_clicked()
+        assert load_settings(tmp_path) == SavedSettings(False, "cli1")
+    finally:
+        window.close()

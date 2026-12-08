@@ -8,6 +8,7 @@ presence silently stays unavailable.
 
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
@@ -25,7 +26,7 @@ OP_FRAME = 1
 OP_CLOSE = 2
 _HEADER = struct.Struct("<II")
 _MAX_PAYLOAD = 64 * 1024
-_DEFAULT_TIMEOUT = 0.25
+_DEFAULT_TIMEOUT = 2.0
 
 SocketFactory = Callable[[str], socket.socket]
 
@@ -53,14 +54,23 @@ def ipc_paths() -> list[str]:
     if sys.platform == "win32":
         # The standard library has no named-pipe client; presence is skipped.
         return []
-    paths: list[str] = []
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
-        paths += [f"{runtime}/discord-ipc-{i}" for i in range(10)]
-    paths += [f"/tmp/discord-ipc-{i}" for i in range(10)]
+    dirs: list[str] = []
+    for var in ("XDG_RUNTIME_DIR", "TMPDIR", "TEMP", "TMP"):
+        value = os.environ.get(var)
+        if value:
+            dirs.append(value.rstrip("/"))
+    dirs.append("/tmp")
     if sys.platform == "darwin":
-        container = Path.home() / "Library/Containers/com.discordapp.Discord/Data/tmp"
-        paths += [str(container / f"discord-ipc-{i}") for i in range(10)]
+        dirs.append(
+            str(Path.home() / "Library/Containers/com.discordapp.Discord/Data/tmp")
+        )
+    paths: list[str] = []
+    for directory in dict.fromkeys(dirs):
+        paths.extend(f"{directory}/discord-ipc-{i}" for i in range(10))
+    if sys.platform == "darwin":
+        for match in sorted(glob.glob("/var/folders/*/*/T/discord-ipc-*")):
+            if match not in paths:
+                paths.append(match)
     return paths
 
 
@@ -87,6 +97,7 @@ class DiscordPresence:
         self._timeout = timeout
         self._sock: socket.socket | None = None
         self._started = int(time.time())
+        self._warned_unavailable = False
 
     @property
     def available(self) -> bool:
@@ -103,6 +114,12 @@ class DiscordPresence:
             return False
         factory = socket_factory or _unix_socket
         candidates = ipc_paths() if paths is None else paths
+        if socket_factory is None:
+            # The socket only appears while Discord runs. Skipping absent
+            # entries makes a closed client fail immediately instead of
+            # waiting on a connect timeout for every candidate.
+            candidates = [path for path in candidates if os.path.exists(path)]
+        last_error: BaseException | None = None
         for path in candidates:
             sock: socket.socket | None = None
             try:
@@ -116,10 +133,26 @@ class DiscordPresence:
                 log.info("Discord Rich Presence connected")
                 return True
             except (OSError, ValueError, TypeError, TimeoutError) as exc:
+                last_error = exc
                 log.debug("Discord IPC at %s unavailable: %s", path, exc)
                 if sock is not None:
                     self._close_socket(sock)
+        if not candidates:
+            if sys.platform == "win32":
+                # The standard library has no named-pipe client.
+                log.debug("Discord Rich Presence is not supported on Windows")
+            else:
+                self._warn_unavailable("no Discord IPC socket found")
+        elif last_error is not None:
+            self._warn_unavailable(str(last_error))
         return False
+
+    def _warn_unavailable(self, reason: str) -> None:
+        """Warn once per session; presence retries must not spam the log."""
+        if self._warned_unavailable:
+            return
+        self._warned_unavailable = True
+        log.warning("Discord Rich Presence unavailable: %s", reason)
 
     def update(
         self, app_name: str, device_name: str, *, transport: str | None = None

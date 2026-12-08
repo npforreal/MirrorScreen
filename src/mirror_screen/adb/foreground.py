@@ -36,6 +36,9 @@ _FOCUS_KEYS = (
 _COMPONENT_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)/([\w.$]+)")
 _PACKAGE_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\b")
 _IGNORED = frozenset({"android"})
+_GENERIC_SUFFIXES = frozenset(
+    {"vn", "android", "global", "gp", "kr", "jp", "cn", "tw", "us", "eu"}
+)
 
 _APP_NAMES: dict[str, str] = {
     "com.android.chrome": "Chrome",
@@ -93,7 +96,14 @@ def app_display_name(package: str | None) -> str:
         return cached
     name = _APP_NAMES.get(package)
     if name is None:
-        name = package.rsplit(".", 1)[-1].replace("_", " ").strip().title() or package
+        parts = package.split(".")
+        segment = (
+            parts[-2]
+            if len(parts) >= 3 and parts[-1].lower() in _GENERIC_SUFFIXES
+            else parts[-1]
+        )
+        cleaned = segment.replace("_", " ").strip()
+        name = (cleaned.title() if cleaned.islower() else cleaned) or package
     if len(_NAME_CACHE) >= _CACHE_LIMIT:
         _NAME_CACHE.clear()
     _NAME_CACHE[package] = name
@@ -103,8 +113,8 @@ def app_display_name(package: str | None) -> str:
 def adb_app_name(adb: Adb) -> str:
     """Display name of the foreground app, or ``""`` when it cannot be read."""
     commands = (
-        ("dumpsys", "activity", "activities"),
-        ("dumpsys", "window", "windows"),
+        ("shell", "dumpsys", "activity", "activities"),
+        ("shell", "dumpsys", "window", "windows"),
     )
     for command in commands:
         try:

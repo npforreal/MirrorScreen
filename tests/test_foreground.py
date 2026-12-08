@@ -89,6 +89,7 @@ def test_adb_app_name_reads_the_activity_dump():
     adb = FakeAdb(
         {
             (
+                "shell",
                 "dumpsys",
                 "activity",
                 "activities",
@@ -96,13 +97,13 @@ def test_adb_app_name_reads_the_activity_dump():
         }
     )
     assert adb_app_name(adb) == "Spotify"
-    assert adb.calls == [("dumpsys", "activity", "activities")]
+    assert adb.calls == [("shell", "dumpsys", "activity", "activities")]
 
 
 def test_adb_app_name_falls_back_to_the_window_dump():
     adb = FakeAdb(
         {
-            ("dumpsys", "window", "windows"): (
+            ("shell", "dumpsys", "window", "windows"): (
                 "mCurrentFocus=Window{abc u0 com.google.android.youtube/.Main}"
             )
         }
@@ -112,8 +113,12 @@ def test_adb_app_name_falls_back_to_the_window_dump():
 
 
 def test_adb_app_name_ignores_adb_failures():
-    adb = FakeAdb({}, failures={("dumpsys", "activity", "activities")})
+    adb = FakeAdb({}, failures={("shell", "dumpsys", "activity", "activities")})
     assert adb_app_name(adb) == ""
+
+
+def test_display_name_skips_generic_region_suffix():
+    assert app_display_name("com.ChillyRoom.DungeonShooter.vn") == "DungeonShooter"
 
 
 @pytest.fixture(scope="module")

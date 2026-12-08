@@ -12,6 +12,7 @@ import threading
 from typing import Literal
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -42,6 +43,7 @@ from ..adb.discovery import Discovery, Found, discover
 from ..audio_sink import audio_output_devices
 from ..config import STREAM_PROFILES, SessionConfig
 from ..errors import MirrorScreenError
+from ..settings import save_settings
 from .styles import (
     STATUS_TEXTS,
     apply_error_banner_style,
@@ -552,6 +554,9 @@ class MainWindow(QMainWindow):
         form.addRow("Discord", self.discord_presence)
         self.discord_client_id = QLineEdit(c.discord_client_id)
         self.discord_client_id.setPlaceholderText("Client ID (để trống thì không gửi)")
+        self.discord_client_id.setValidator(
+            QRegularExpressionValidator(r"[A-Za-z0-9]*", self)
+        )
         self.discord_client_id.setMinimumWidth(190)
         form.addRow("", self.discord_client_id)
 
@@ -1140,11 +1145,21 @@ class MainWindow(QMainWindow):
     def _on_action_clicked(self) -> None:
         if self._state == "idle":
             self.error_banner.hide()
+            self._save_presence_settings()
             self.set_state("connecting")
             self.start_requested.emit()
         elif self._state in {"streaming", "connecting"}:
             self.set_state("stopping")
             self.stop_requested.emit()
+
+    def _save_presence_settings(self) -> None:
+        """Remember the Discord choices so the next launch keeps them."""
+        cache = self.config.cache_dir or cache_root()
+        save_settings(
+            cache,
+            discord_presence=self.discord_presence.isChecked(),
+            discord_client_id=self.discord_client_id.text().strip(),
+        )
 
     def _show_status(self, state: str) -> None:
         apply_status_indicator_style(self._status_dot, state)

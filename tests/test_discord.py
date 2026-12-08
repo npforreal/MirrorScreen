@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import struct
+import sys
+import time
 
 import pytest
 
@@ -14,6 +17,7 @@ from mirror_screen.discord import (
     DiscordPresence,
     decode_header,
     encode_frame,
+    ipc_paths,
 )
 
 
@@ -167,3 +171,51 @@ def test_close_is_idempotent():
     presence.close()
     assert sock.closed
     assert not presence.available
+
+
+def test_ipc_paths_includes_tmpdir(monkeypatch):
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setenv("TMPDIR", "/var/folders/demo/T/")
+    paths = ipc_paths()
+    if sys.platform == "win32":
+        assert paths == []
+    else:
+        assert "/var/folders/demo/T/discord-ipc-0" in paths
+        assert "/tmp/discord-ipc-0" in paths
+
+
+def test_ipc_paths_falls_back_to_var_folders_when_tmpdir_missing(monkeypatch):
+    if sys.platform != "darwin":
+        return
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(
+        "mirror_screen.discord.glob.glob",
+        lambda _pattern: ["/var/folders/aa/bb/T/discord-ipc-0"],
+    )
+    paths = ipc_paths()
+    assert "/var/folders/aa/bb/T/discord-ipc-0" in paths
+
+
+def test_absent_discord_fails_fast_and_warns_once(tmp_path, caplog):
+    presence = DiscordPresence("abc123")
+    with caplog.at_level(logging.WARNING, logger="mirror_screen.discord"):
+        started = time.monotonic()
+        assert presence.connect(paths=[str(tmp_path / "discord-ipc-0")]) is False
+        elapsed = time.monotonic() - started
+        assert presence.connect(paths=[str(tmp_path / "discord-ipc-1")]) is False
+
+    assert elapsed < 0.5
+    warnings = [
+        record
+        for record in caplog.records
+        if record.name == "mirror_screen.discord" and record.levelno >= logging.WARNING
+    ]
+    assert len(warnings) == 1
+
+
+def test_existing_socket_is_used_without_the_absence_filter(tmp_path):
+    sock = FakeSocket(_reply(OP_HANDSHAKE, {"v": 1}))
+    presence = DiscordPresence("abc123")
+    assert presence.connect(socket_factory=lambda _path: sock, paths=["missing"])
+    assert presence.available

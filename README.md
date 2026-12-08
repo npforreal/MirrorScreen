@@ -158,6 +158,22 @@ reported.
 | `Cmd/Ctrl+S` | Save a full-resolution PNG screenshot |
 | `Cmd/Ctrl+Q` | Quit |
 
+### Presence
+
+While streaming, the window title and the setup window badge show the app on
+the phone (`Mirror Screen — Chrome · DEVICE · 58 fps`). Mirror Screen can also
+publish the same details as Discord Rich Presence through Discord's local IPC
+socket; nothing is sent to a Mirror Screen server.
+
+Presence is on by default with the shipped Discord application id. Change or
+clear the id in the setup window's Discord field (the choice is remembered in
+the per-user cache directory), or pass `--discord-client-id <id>` for one run.
+Use `--no-discord-presence` to disable it. Presence is best effort: if Discord
+is not running, or activity sharing is off (`Discord Settings > Activity
+Privacy`), video is unaffected and the reason is logged once. Discord's IPC
+socket is only supported on macOS and Linux; Windows keeps the title/badge but
+skips Rich Presence.
+
 ### Tuning and diagnostics
 
 ```bash

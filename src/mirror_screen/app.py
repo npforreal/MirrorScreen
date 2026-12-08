@@ -497,18 +497,25 @@ class _PresencePublisher:
 
     def __init__(self, presence: DiscordPresence) -> None:
         self._presence: DiscordPresence | None = presence
+        self._last_connect_attempt = 0.0
+        self._closed = False
         self._pool = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="discord-presence"
         )
 
     def connect(self) -> None:
+        if self._closed:
+            return
         self._pool.submit(self._connect)
 
     def publish(self, app: str, device: str, transport: str | None) -> None:
-        if app and device:
-            self._pool.submit(self._update, app, device, transport)
+        if self._closed:
+            return
+        if device:
+            self._pool.submit(self._update, app or "Android", device, transport)
 
     def close(self) -> None:
+        self._closed = True
         presence, self._presence = self._presence, None
         if presence is not None:
             self._pool.submit(presence.close)
@@ -518,12 +525,21 @@ class _PresencePublisher:
     def _connect(self) -> None:
         presence = self._presence
         if presence is not None:
+            self._last_connect_attempt = time.monotonic()
             presence.connect()
 
     def _update(self, app: str, device: str, transport: str | None) -> None:
         presence = self._presence
-        if presence is not None:
-            presence.update(app, device, transport=transport)
+        if presence is None:
+            return
+        if not presence.available:
+            now = time.monotonic()
+            if now - self._last_connect_attempt < 10.0:
+                return
+            self._last_connect_attempt = now
+            if not presence.connect():
+                return
+        presence.update(app, device, transport=transport)
 
 
 class _PresenceBridge(QObject):

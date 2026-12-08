@@ -21,6 +21,7 @@ from .adb import (
 from .adb.discovery import discover
 from .config import (
     DEFAULT_AUDIO_BIT_RATE,
+    DEFAULT_DISCORD_CLIENT_ID,
     DEFAULT_VIDEO_BIT_RATE,
     STREAM_PROFILES,
     SessionConfig,
@@ -28,6 +29,7 @@ from .config import (
 from .errors import MirrorScreenError
 from .protocol.const import AUDIO_CODECS, VIDEO_CODECS
 from .scrcpy import SCRCPY_VERSION, ensure_server_jar
+from .settings import apply_saved_settings
 
 LOG_LEVELS = ("verbose", "debug", "info", "warn", "error")
 
@@ -420,8 +422,11 @@ def _add_window_options(parser: argparse.ArgumentParser) -> None:
     )
     window.add_argument(
         "--discord-client-id",
-        default="",
-        help="Discord application id for Rich Presence; empty disables it",
+        default=None,
+        help=(
+            "Discord application id for Rich Presence; omit for the built-in "
+            "id, pass an empty string to disable publishing"
+        ),
     )
 
 
@@ -484,7 +489,11 @@ def _config_from_args(args: argparse.Namespace) -> SessionConfig:
         discord_presence=True
         if getattr(args, "discord_presence", None) is None
         else bool(getattr(args, "discord_presence", True)),
-        discord_client_id=(getattr(args, "discord_client_id", "") or "").strip(),
+        discord_client_id=(
+            DEFAULT_DISCORD_CLIENT_ID
+            if getattr(args, "discord_client_id", None) is None
+            else str(getattr(args, "discord_client_id", "")).strip()
+        ),
     )
     link_quality = getattr(args, "link_quality", None)
     if getattr(args, "command", None) == "ui" and link_quality:
@@ -525,10 +534,22 @@ def _transport_manager(args: argparse.Namespace):
     return TransportManager(adb_path, cache, port=port)
 
 
+def _apply_saved_presence(config: SessionConfig, args: argparse.Namespace) -> None:
+    """Load the last setup-window choices unless a CLI flag overrides them."""
+    cache = args.cache_dir or cache_root()
+    apply_saved_settings(
+        config,
+        cache_dir=cache,
+        explicit_presence=getattr(args, "discord_presence", None) is not None,
+        explicit_client_id=getattr(args, "discord_client_id", None) is not None,
+    )
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     from .app import run
 
     config = _config_from_args(args)
+    _apply_saved_presence(config, args)
     config.validate()
     return run(config, progress=lambda message: print(message, file=sys.stderr))
 
@@ -538,6 +559,7 @@ def _cmd_ui(args: argparse.Namespace) -> int:
 
     # The main window is the settings screen; there is no separate dialog.
     config = _config_from_args(args)
+    _apply_saved_presence(config, args)
     config.validate()
     return run(config, progress=lambda message: print(message, file=sys.stderr))
 
