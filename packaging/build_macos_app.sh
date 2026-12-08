@@ -18,13 +18,28 @@ fi
 
 rm -rf "$ROOT_DIR/build" "$ROOT_DIR/dist"
 
+# Build the macOS icon set from the one PNG asset used by the app itself.
+ICON_PNG="$ROOT_DIR/src/mirror_screen/assets/icon.png"
+ICONSET="$ROOT_DIR/build/mirror-screen.iconset"
+ICON_ICNS="$ROOT_DIR/build/mirror-screen.icns"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$ICON_PNG" \
+        --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    sips -z "$((size * 2))" "$((size * 2))" "$ICON_PNG" \
+        --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$ICON_ICNS"
+
 "$PYTHON" -m PyInstaller \
     --noconfirm \
     --clean \
     --windowed \
     --name "Mirror Screen" \
+    --icon "$ICON_ICNS" \
     --osx-bundle-identifier com.ntnpiuh.mirrorscreen \
     --paths "$ROOT_DIR/src" \
+    --add-data "$ICON_PNG:mirror_screen/assets" \
     --distpath "$ROOT_DIR/dist" \
     --workpath "$ROOT_DIR/build" \
     --specpath "$ROOT_DIR/build" \

@@ -136,7 +136,7 @@ def test_device_states_are_described_for_people(qapp):
         "Cáp USB · sẵn sàng",
     )
     assert (
-        describe_device(Device("192.168.1.100:5555", "device"))[1] == "Wi-Fi · sẵn sàng"
+        describe_device(Device("192.0.2.100:5555", "device"))[1] == "Wi-Fi · sẵn sàng"
     )
     assert "Cho phép" in describe_device(Device("R5GL", "unauthorized"))[1]
 
@@ -205,7 +205,7 @@ def test_native_studio_quick_modes_and_badge(qapp):
     window._devices_scanned.emit([Device("R5GL", "unauthorized", model="SM_A176B")])
     assert window.device_conn_badge.text() == "Cần cấp quyền"
 
-    window._devices_scanned.emit([Device("192.168.1.100:5555", "device")])
+    window._devices_scanned.emit([Device("192.0.2.100:5555", "device")])
     assert window.device_conn_badge.text() == "Wi-Fi"
 
     window.close()

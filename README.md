@@ -76,7 +76,7 @@ Mirror Screen supports wireless mirroring using ADB over TCP/IP:
    ```bash
    mirror-screen --transport tcp
    # or explicitly with endpoint
-   mirror-screen --tcp 192.168.1.15:5555
+   mirror-screen --tcp 192.0.2.15:5555
    ```
 4. To forget the saved wireless endpoint:
    ```bash
@@ -173,6 +173,12 @@ is not running, or activity sharing is off (`Discord Settings > Activity
 Privacy`), video is unaffected and the reason is logged once. Discord's IPC
 socket is only supported on macOS and Linux; Windows keeps the title/badge but
 skips Rich Presence.
+
+If the activity card shows a placeholder instead of the Mirror Screen logo,
+upload `src/mirror_screen/assets/icon.png` once under the Discord Developer
+Portal (`Applications > Mirror Screen > General Information > App Icon`, minimum
+512x512) and restart Discord. The icon belongs to the Discord application, so it
+cannot be set over the local IPC connection.
 
 ### Tuning and diagnostics
 

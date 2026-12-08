@@ -10,11 +10,12 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from importlib import resources
 from itertools import chain, repeat
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
-from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtGui import QIcon, QPixmap, QSurfaceFormat
 from PySide6.QtWidgets import QApplication
 
 from .adb import Adb, TransportManager, cache_root, ensure_adb
@@ -55,6 +56,18 @@ _TRACE_EVERY = 4
 def reconnect_delays() -> Iterator[float]:
     """Delays between reconnection attempts, then the longest one forever."""
     return chain(_RECONNECT_DELAYS, repeat(_RECONNECT_DELAYS[-1]))
+
+
+def _app_icon() -> QIcon:
+    """Load the packaged window/Dock icon, or a null icon when unavailable."""
+    try:
+        asset = resources.files("mirror_screen").joinpath("assets/icon.png")
+        with resources.as_file(asset) as path:
+            pixmap = QPixmap(str(path))
+    except (FileNotFoundError, ModuleNotFoundError, OSError):
+        log.debug("app icon is unavailable", exc_info=True)
+        return QIcon()
+    return QIcon(pixmap) if not pixmap.isNull() else QIcon()
 
 
 def configure_surface_format(*, vsync: bool = True) -> None:
@@ -639,6 +652,9 @@ def _run_gui(config: SessionConfig, *, progress=None) -> int:
         raise RuntimeError("a non-GUI Qt application is already running")
     app.setApplicationName("Mirror Screen")
     app.setApplicationDisplayName("Mirror Screen")
+    icon = _app_icon()
+    if not icon.isNull():
+        app.setWindowIcon(icon)
     # The settings dialog is accepted (and hidden) before adb/server resource
     # resolution finishes and the stream window is shown. Do not let Qt quit
     # the event loop during that gap; Cancel and the explicit shutdown path

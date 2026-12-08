@@ -38,7 +38,7 @@ class Device:
 #: Attributes in ``adb devices -l`` output, such as ``model:Pixel_7``.
 _DEVICE_ATTR_RE = re.compile(r"(\w+):(\S+)")
 
-#: A TCP endpoint serial such as ``192.168.1.7:5555``.
+#: A TCP endpoint serial such as ``192.0.2.7:5555``.
 _TCP_SERIAL_RE = re.compile(r"^[A-Za-z0-9._\-]+:\d{1,5}$")
 
 #: The serial adb gives a wireless-debugging device it found through mDNS.

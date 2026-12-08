@@ -15,21 +15,21 @@ from mirror_screen.errors import AdbError, DeviceError
 from mirror_screen.ui import main_window
 
 _MDNS = """List of discovered mdns services
-adb-AAA\t_adb._tcp\t192.168.0.5:5555
-adb-BBB\t_adb-tls-connect._tcp.\t192.168.0.6:37001
-adb-BBB\t_adb-tls-pairing._tcp\t192.168.0.6:41234
+adb-AAA\t_adb._tcp\t192.0.2.5:5555
+adb-BBB\t_adb-tls-connect._tcp.\t192.0.2.6:37001
+adb-BBB\t_adb-tls-pairing._tcp\t192.0.2.6:41234
 broken line
-adb-CCC\t_http._tcp\t192.168.0.7:80
-adb-DDD\t_adb._tcp\t192.168.0.8:99999
+adb-CCC\t_http._tcp\t192.0.2.7:80
+adb-DDD\t_adb._tcp\t192.0.2.8:99999
 """
 
 
 def test_parse_mdns_services():
     found = discovery.parse_mdns_services(_MDNS)
     assert [(f.endpoint, f.kind) for f in found] == [
-        ("192.168.0.5:5555", "connect"),
-        ("192.168.0.6:37001", "connect"),
-        ("192.168.0.6:41234", "pairing"),
+        ("192.0.2.5:5555", "connect"),
+        ("192.0.2.6:37001", "connect"),
+        ("192.0.2.6:41234", "pairing"),
     ]
 
 
@@ -64,7 +64,7 @@ def test_scan_can_be_cancelled():
 def test_discover_merges_without_duplicates():
     def scan(own, port, cancel=None):
         return [
-            discovery.Found("192.168.0.5:5555", "connect", "scan"),
+            discovery.Found("192.0.2.5:5555", "connect", "scan"),
             discovery.Found("192.168.0.9:5555", "connect", "scan"),
         ]
 
@@ -105,15 +105,15 @@ def _fake_run(calls, stdout, code=0):
 def test_pair_sends_the_code_on_stdin_only(monkeypatch):
     calls: list = []
     monkeypatch.setattr(subprocess, "run", _fake_run(calls, "Successfully paired to x"))
-    Adb("adb").pair("192.168.0.6:41234", "123456")
+    Adb("adb").pair("192.0.2.6:41234", "123456")
     cmd, kwargs = calls[0]
-    assert cmd == ["adb", "pair", "192.168.0.6:41234"]
+    assert cmd == ["adb", "pair", "192.0.2.6:41234"]
     assert kwargs["input"] == "123456\n"
 
 
 @pytest.mark.parametrize(
     ("endpoint", "code"),
-    [("192.168.0.6", "123456"), ("-x", "123456"), ("h:1", "12345"), ("h:1", "abcdef")],
+    [("192.0.2.6", "123456"), ("-x", "123456"), ("h:1", "12345"), ("h:1", "abcdef")],
 )
 def test_pair_rejects_bad_input_before_running_adb(monkeypatch, endpoint, code):
     calls: list = []
@@ -127,7 +127,7 @@ def test_pair_failure_is_reported_without_the_code(monkeypatch):
     # adb exits 0 even when the code is wrong.
     monkeypatch.setattr(subprocess, "run", _fake_run([], "Failed: 123456"))
     with pytest.raises(DeviceError) as info:
-        Adb("adb").pair("192.168.0.6:41234", "123456")
+        Adb("adb").pair("192.0.2.6:41234", "123456")
     assert "failed" in str(info.value).lower()
     assert "123456" not in str(info.value)
 
@@ -149,8 +149,8 @@ def test_cli_scan_lists_results(monkeypatch, capsys, tmp_path):
     )
     assert cli.main(["devices", "--scan"]) == 0
     out = capsys.readouterr().out
-    assert "--tcp 192.168.0.5:5555" in out
-    assert "--pair 192.168.0.6:41234" in out
+    assert "--tcp 192.0.2.5:5555" in out
+    assert "--pair 192.0.2.6:41234" in out
 
 
 def test_cli_pair_prompts_for_the_code(monkeypatch, tmp_path):
@@ -158,8 +158,8 @@ def test_cli_pair_prompts_for_the_code(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "ensure_adb", lambda *a, **k: tmp_path / "adb")
     monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: "123456")
     monkeypatch.setattr(Adb, "pair", lambda self, e, c: paired.append((e, c)))
-    assert cli.main(["devices", "--pair", "192.168.0.6:41234"]) == 0
-    assert paired == [("192.168.0.6:41234", "123456")]
+    assert cli.main(["devices", "--pair", "192.0.2.6:41234"]) == 0
+    assert paired == [("192.0.2.6:41234", "123456")]
 
 
 @pytest.fixture(scope="module")

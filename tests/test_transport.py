@@ -101,7 +101,7 @@ def _usb_device(fake, serial="R5GL74L3WHX"):
 
 def test_transport_of_distinguishes_usb_and_tcp():
     assert transport_of("R5GL74L3WHX") == "usb"
-    assert transport_of("192.168.1.7:5555") == "tcp"
+    assert transport_of("192.0.2.7:5555") == "tcp"
     assert transport_of("[::1]:5555") == "usb"  # not an IPv4 endpoint
     assert transport_of(None) == "usb"
 
@@ -115,10 +115,10 @@ def test_first_ipv4_skips_loopback_and_junk():
 
 
 def test_split_endpoint_defaults_and_rejects_bad_port():
-    assert split_endpoint("192.168.1.7") == ("192.168.1.7", 5555)
-    assert split_endpoint("192.168.1.7:6000") == ("192.168.1.7", 6000)
+    assert split_endpoint("192.0.2.7") == ("192.0.2.7", 5555)
+    assert split_endpoint("192.0.2.7:6000") == ("192.0.2.7", 6000)
     with pytest.raises(DeviceError):
-        split_endpoint("192.168.1.7:http")
+        split_endpoint("192.0.2.7:http")
 
 
 def test_auto_transport_prefers_usb(fake_adb, tmp_path):
@@ -144,27 +144,27 @@ def test_explicit_tcp_host_connects_and_is_remembered(fake_adb, tmp_path):
     cache = tmp_path / "cache"
     manager = TransportManager(fake_adb.path, cache)
 
-    serial = manager.resolve(SessionConfig(transport="tcp", tcp_host="10.0.0.5"))
+    serial = manager.resolve(SessionConfig(transport="tcp", tcp_host="198.51.100.5"))
 
-    assert serial == "10.0.0.5:5555"
-    assert fake_adb.calls("connect")[0]["args"] == ["connect", "10.0.0.5:5555"]
+    assert serial == "198.51.100.5:5555"
+    assert fake_adb.calls("connect")[0]["args"] == ["connect", "198.51.100.5:5555"]
 
     saved = json.loads((cache / "transport.json").read_text())
-    assert saved == {"endpoint": "10.0.0.5:5555"}
+    assert saved == {"endpoint": "198.51.100.5:5555"}
     mode = (cache / "transport.json").stat().st_mode
     assert not mode & (stat.S_IRWXG | stat.S_IRWXO)
 
 
 def test_saved_endpoint_is_reused_on_the_next_run(fake_adb, tmp_path):
     cache = tmp_path / "cache"
-    _usb_device(fake_adb, serial="192.168.1.20:5555")
+    _usb_device(fake_adb, serial="192.0.2.20:5555")
     cache.mkdir()
-    (cache / "transport.json").write_text(json.dumps({"endpoint": "192.168.1.20:5555"}))
+    (cache / "transport.json").write_text(json.dumps({"endpoint": "192.0.2.20:5555"}))
 
     manager = TransportManager(fake_adb.path, cache)
 
-    assert manager.resolve(SessionConfig()) == "192.168.1.20:5555"
-    assert manager.resolve(SessionConfig()) == "192.168.1.20:5555"
+    assert manager.resolve(SessionConfig()) == "192.0.2.20:5555"
+    assert manager.resolve(SessionConfig()) == "192.0.2.20:5555"
     # Re-connecting an already-listed endpoint from a previous run once is fine;
     # repeating in the same process must not shell out again.
     assert len(fake_adb.calls("connect")) == 1
@@ -174,7 +174,7 @@ def test_usb_wins_over_a_saved_endpoint_in_auto_mode(fake_adb, tmp_path):
     serial = _usb_device(fake_adb)
     cache = tmp_path / "cache"
     cache.mkdir()
-    (cache / "transport.json").write_text(json.dumps({"endpoint": "192.168.1.20:5555"}))
+    (cache / "transport.json").write_text(json.dumps({"endpoint": "192.0.2.20:5555"}))
 
     manager = TransportManager(fake_adb.path, cache)
 
@@ -224,32 +224,30 @@ def test_failed_connect_points_at_the_usb_setup(fake_adb, tmp_path):
     manager = TransportManager(fake_adb.path, tmp_path / "cache")
 
     with pytest.raises(DeviceError) as caught:
-        manager.ensure_connected("10.0.0.9:5555")
+        manager.ensure_connected("198.51.100.9:5555")
 
     message = str(caught.value)
-    assert "10.0.0.9:5555" in message
+    assert "198.51.100.9:5555" in message
     assert "--enable-wireless" in message
 
 
 def test_release_is_idempotent_and_only_drops_owned_endpoints(fake_adb, tmp_path):
-    _usb_device(fake_adb, serial="192.168.1.20:5555")
-    fake_adb.set_state(devices=[{"serial": "192.168.1.20:5555", "state": "device"}])
+    _usb_device(fake_adb, serial="192.0.2.20:5555")
+    fake_adb.set_state(devices=[{"serial": "192.0.2.20:5555", "state": "device"}])
     manager = TransportManager(fake_adb.path, tmp_path / "cache")
 
-    manager.ensure_connected("192.168.1.20:5555")
+    manager.ensure_connected("192.0.2.20:5555")
     manager.release()
     manager.release()
 
     disconnects = fake_adb.calls("disconnect")
-    assert [call["args"] for call in disconnects] == [
-        ["disconnect", "192.168.1.20:5555"]
-    ]
+    assert [call["args"] for call in disconnects] == [["disconnect", "192.0.2.20:5555"]]
 
 
 def test_forget_removes_the_remembered_endpoint(fake_adb, tmp_path):
     cache = tmp_path / "cache"
     cache.mkdir()
-    (cache / "transport.json").write_text(json.dumps({"endpoint": "10.0.0.7:5555"}))
+    (cache / "transport.json").write_text(json.dumps({"endpoint": "198.51.100.7:5555"}))
     manager = TransportManager(fake_adb.path, cache)
 
     manager.forget()
@@ -261,7 +259,7 @@ def test_forget_removes_the_remembered_endpoint(fake_adb, tmp_path):
 def test_connecting_the_same_endpoint_twice_reuses_it(fake_adb, tmp_path):
     manager = TransportManager(fake_adb.path, tmp_path / "cache")
 
-    assert manager.ensure_connected("10.0.0.5:5555") == "10.0.0.5:5555"
-    assert manager.ensure_connected("10.0.0.5:5555") == "10.0.0.5:5555"
+    assert manager.ensure_connected("198.51.100.5:5555") == "198.51.100.5:5555"
+    assert manager.ensure_connected("198.51.100.5:5555") == "198.51.100.5:5555"
 
     assert len(fake_adb.calls("connect")) == 1

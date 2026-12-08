@@ -21,17 +21,17 @@ def test_transport_defaults_to_auto():
 
 
 def test_tcp_endpoint_implies_tcp_transport():
-    config = _config("run", "--tcp", "192.168.1.7:6000")
+    config = _config("run", "--tcp", "192.0.2.7:6000")
     assert config.transport == "tcp"
-    assert config.tcp_host == "192.168.1.7"
+    assert config.tcp_host == "192.0.2.7"
     assert config.tcp_port == 6000
 
 
 def test_tcp_without_port_uses_5555():
-    config = _config("probe", "--tcp", "192.168.1.7")
+    config = _config("probe", "--tcp", "192.0.2.7")
     assert (config.transport, config.tcp_host, config.tcp_port) == (
         "tcp",
-        "192.168.1.7",
+        "192.0.2.7",
         5555,
     )
 
@@ -49,7 +49,7 @@ def test_explicit_usb_transport_is_kept():
 
 def test_tcp_and_usb_transport_conflict():
     with pytest.raises(MirrorScreenError):
-        _config("run", "--transport", "usb", "--tcp", "192.168.1.7")
+        _config("run", "--transport", "usb", "--tcp", "192.0.2.7")
 
 
 def test_enable_wireless_and_usb_transport_conflict():
@@ -59,18 +59,18 @@ def test_enable_wireless_and_usb_transport_conflict():
 
 def test_transport_flags_reach_every_session_command():
     for command in ("run", "ui", "probe"):
-        config = _config(command, "--transport", "tcp", "--tcp", "10.0.0.9:5555")
+        config = _config(command, "--transport", "tcp", "--tcp", "198.51.100.9:5555")
         assert config.transport == "tcp", command
-        assert config.tcp_host == "10.0.0.9", command
+        assert config.tcp_host == "198.51.100.9", command
 
 
 def test_devices_accepts_the_transport_flags():
     args = build_parser().parse_args(
-        ["devices", "--transport", "tcp", "--tcp", "10.0.0.9:5555"]
+        ["devices", "--transport", "tcp", "--tcp", "198.51.100.9:5555"]
     )
-    assert (args.transport, args.tcp) == ("tcp", "10.0.0.9:5555")
+    assert (args.transport, args.tcp) == ("tcp", "198.51.100.9:5555")
 
 
 def test_invalid_transport_port_is_rejected():
     with pytest.raises(MirrorScreenError):
-        _config("run", "--tcp", "10.0.0.9:not-a-port")
+        _config("run", "--tcp", "198.51.100.9:not-a-port")
