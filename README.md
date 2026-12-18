@@ -48,12 +48,14 @@ For a settings window before connecting, use:
 mirror-screen ui
 ```
 
-The setup window finds connected phones automatically and asks only for the
-connection (cable, Wi-Fi or automatic), quality, sound and OBS clean capture;
-codec, resolution, frame rate, bitrate, buffering and rendering are under
-"Nâng cao" (advanced). Values passed on the command line are kept. The stream window is dedicated to the
-phone display; closing it stops the session and returns to the main control
-window.
+The setup window uses a native minimalist 3-tab layout: **Stream nhanh** (connected
+device, purpose quick-modes, cable/Wi-Fi connection, OBS clean capture, and PC audio),
+**OBS & Âm thanh** (aspect ratio lock, detached control palette, audio output, and
+Discord Rich Presence), and **Nâng cao** (quality profile, codec, resolution, frame
+rate, bitrate, buffering, and Discord Client ID). Values passed on the command line
+are kept. The stream window is dedicated to the phone display (with an optional
+detached control palette that stays outside OBS Window Capture); closing it stops the
+session and returns to the main control window.
 
 On macOS, `Mirror Screen.command` can also be double-clicked in Finder:
 
