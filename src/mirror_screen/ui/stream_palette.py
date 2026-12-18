@@ -21,14 +21,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .styles import apply_muted_style
+from .styles import apply_muted_style, apply_palette_window_style
 
 log = logging.getLogger(__name__)
 
 _PALETTE_UPDATE_INTERVAL_MS = 500
 _SNAP_TOLERANCE_PX = 24
 _GAP_PX = 8
-PALETTE_WIDTH_PX = 180
+PALETTE_WIDTH_PX = 196
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,25 +93,71 @@ class StreamPalette(QWidget):
         self._drag_pos: QPoint | None = None
         self._provider_failed = False
 
-        self.setWindowTitle("Mirror Screen — bảng điều khiển")
+        self.setObjectName("streamPalette")
+        self.setWindowTitle("Mirror Screen — điều khiển")
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedWidth(PALETTE_WIDTH_PX)
+        apply_palette_window_style(self)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(6)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
 
-        # Primary readout: frame rate, the number a streamer checks first.
-        self._fps_label = QLabel("Đang kết nối…")
+        # Friendly streamer status header; technical metrics stay hidden unless toggled.
+        self._status_label = QLabel("Đang kết nối…")
+        apply_muted_style(self._status_label)
+        layout.addWidget(self._status_label)
+
+        self._fps_label = QLabel("Đang chờ hình…")
         font = self._fps_label.font()
-        font.setPointSizeF(font.pointSizeF() * 1.3)
+        font.setPointSizeF(font.pointSizeF() * 1.25)
         font.setBold(True)
         self._fps_label.setFont(font)
         layout.addWidget(self._fps_label)
 
-        metrics = QGridLayout()
+        buttons = QGridLayout()
+        buttons.setSpacing(6)
+        specs = [
+            ("Xoay", "Xoay màn hình (Ctrl/⌘+R)", on_rotate),
+            ("Chụp ảnh", "Lưu ảnh chụp màn hình (Ctrl/⌘+S)", on_screenshot),
+            ("Tắt màn đt", "Bật/tắt màn hình điện thoại (Ctrl/⌘+P)", on_toggle_screen),
+        ]
+        self._buttons: dict[str, QPushButton] = {}
+        for index, (text, tip, slot) in enumerate(specs):
+            btn = QPushButton(text)
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            btn.setToolTip(tip)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            if slot is not None:
+                btn.clicked.connect(slot)
+            buttons.addWidget(btn, index // 2, index % 2)
+            self._buttons[text] = btn
+
+        self._details_toggle = QPushButton("Thông số")
+        self._details_toggle.setCheckable(True)
+        self._details_toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._details_toggle.setToolTip("Hiện/ẩn thông số kỹ thuật")
+        self._details_toggle.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        buttons.addWidget(self._details_toggle, 1, 1)
+
+        stop_btn = QPushButton("Dừng Stream")
+        stop_btn.setObjectName("paletteStop")
+        stop_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        stop_btn.setToolTip("Ngắt kết nối (Ctrl/⌘+W)")
+        stop_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        if on_disconnect is not None:
+            stop_btn.clicked.connect(on_disconnect)
+        buttons.addWidget(stop_btn, 2, 0, 1, 2)
+        self._buttons["Ngắt"] = stop_btn
+        layout.addLayout(buttons)
+
+        self._details_widget = QWidget()
+        metrics = QGridLayout(self._details_widget)
+        metrics.setContentsMargins(0, 4, 0, 0)
         metrics.setHorizontalSpacing(8)
         metrics.setVerticalSpacing(2)
         self._values: dict[str, QLabel] = {}
@@ -124,7 +170,7 @@ class StreamPalette(QWidget):
             ]
         ):
             name = QLabel(caption)
-            apply_muted_style(name)  # secondary text, contrast-checked token
+            apply_muted_style(name)
             value = QLabel("—")
             value.setAlignment(
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -132,31 +178,17 @@ class StreamPalette(QWidget):
             metrics.addWidget(name, row, 0)
             metrics.addWidget(value, row, 1)
             self._values[key] = value
-        layout.addLayout(metrics)
-
-        buttons = QGridLayout()
-        buttons.setSpacing(4)
-        specs = [
-            ("Xoay", "Xoay màn hình (Ctrl/⌘+R)", on_rotate),
-            ("Chụp ảnh", "Lưu ảnh chụp màn hình (Ctrl/⌘+S)", on_screenshot),
-            ("Màn hình", "Bật/tắt màn hình điện thoại (Ctrl/⌘+P)", on_toggle_screen),
-            ("Ngắt", "Ngắt kết nối (Ctrl/⌘+W)", on_disconnect),
-        ]
-        self._buttons: dict[str, QPushButton] = {}
-        for index, (text, tip, slot) in enumerate(specs):
-            btn = QPushButton(text)
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            btn.setToolTip(tip)
-            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            if slot is not None:
-                btn.clicked.connect(slot)
-            buttons.addWidget(btn, index // 2, index % 2)
-            self._buttons[text] = btn
-        layout.addLayout(buttons)
+        self._details_widget.hide()
+        layout.addWidget(self._details_widget)
+        self._details_toggle.toggled.connect(self._toggle_details)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.update_telemetry)
         self._timer.start(_PALETTE_UPDATE_INTERVAL_MS)
+
+    def _toggle_details(self, visible: bool) -> None:
+        self._details_widget.setVisible(visible)
+        self.adjustSize()
 
     # -- placement ------------------------------------------------------------
     def snap_to_parent(self) -> None:
@@ -215,9 +247,12 @@ class StreamPalette(QWidget):
         self.show_metrics(metrics)
 
     def show_metrics(self, metrics: PaletteMetrics) -> None:
+        link = transport_label(metrics.transport)
         if metrics.waiting:
+            self._status_label.setText(f"Đang chờ hình · {link}")
             self._fps_label.setText("Đang chờ hình…")
         else:
+            self._status_label.setText(f"Đang phát · {link}")
             self._fps_label.setText(f"{metrics.fps:.0f} fps")
         self._values["decode"].setText(
             "—"

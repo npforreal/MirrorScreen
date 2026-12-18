@@ -209,3 +209,24 @@ def test_native_studio_quick_modes_and_badge(qapp):
     assert window.device_conn_badge.text() == "Wi-Fi"
 
     window.close()
+
+
+def test_main_window_three_tabs_and_palette_defaults(qapp):
+    from mirror_screen.ui.stream_palette import PaletteMetrics, StreamPalette
+
+    window = MainWindow(_config(["ui"]))
+    assert window.tabs.count() == 3
+    assert window.tabs.tabText(0) == "Stream nhanh"
+    assert window.tabs.tabText(1) == "OBS & Âm thanh"
+    assert window.tabs.tabText(2) == "Nâng cao"
+    assert window.tabs.isAncestorOf(window.clean_window)
+    assert window.tabs.isAncestorOf(window.discord_client_id)
+
+    pal = StreamPalette(window)
+    assert pal._details_widget.isHidden()
+    pal.show_metrics(PaletteMetrics(fps=60.0, transport="usb", decode_ms=4.2))
+    assert pal._status_label.text() == "Đang phát · USB"
+    assert pal.value_text("fps") == "60 fps"
+    pal._details_toggle.setChecked(True)
+    assert not pal._details_widget.isHidden()
+    window.close()

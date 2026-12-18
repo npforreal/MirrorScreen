@@ -194,18 +194,71 @@ def apply_hero_card_style(
     state: WindowState = "idle",
     palette: QPalette | None = None,
 ) -> None:
-    """Apply native hero card styling to the device container."""
+    """Apply native minimalist card styling to the device container."""
     c = status_color(state, palette)
     dark = is_dark_mode(palette)
-    bg = "#1f232a" if dark else "#f4f6f8"
+    bg = "#28282b" if dark else "#ffffff"
     border = (
         c["border"]
         if state in {"error", "connecting"}
-        else ("#333842" if dark else "#dde1e6")
+        else ("#38383a" if dark else "#e5e5ea")
     )
     frame.setStyleSheet(
         f"QFrame {{ background-color: {bg}; border: 1px solid {border}; "
-        "border-radius: 10px; }"
+        "border-radius: 12px; }"
+    )
+
+
+def apply_section_card_style(frame, palette: QPalette | None = None) -> None:
+    """Apply clean native section card styling."""
+    dark = is_dark_mode(palette)
+    bg = "#28282b" if dark else "#ffffff"
+    border = "#38383a" if dark else "#e5e5ea"
+    frame.setStyleSheet(
+        f"QFrame#sectionCard {{ background-color: {bg}; border: 1px solid {border}; "
+        "border-radius: 12px; }"
+    )
+
+
+def apply_segmented_tabs_style(tab_widget, palette: QPalette | None = None) -> None:
+    """Apply Apple/Raycast-inspired segmented tab bar styling to a QTabWidget."""
+    dark = is_dark_mode(palette)
+    bar_bg = "#2c2c2e" if dark else "#e5e5ea"
+    tab_fg = "#a1a1a6" if dark else "#515154"
+    sel_bg = "#3a3a3c" if dark else "#ffffff"
+    sel_fg = "#ffffff" if dark else "#1d1d1f"
+    hover_fg = "#f5f5f7" if dark else "#1d1d1f"
+    tab_widget.setStyleSheet(
+        "QTabWidget::pane { border: none; background: transparent; margin-top: 8px; } "
+        f"QTabBar {{ background-color: {bar_bg}; border-radius: 10px; padding: 3px; }} "
+        f"QTabBar::tab {{ background: transparent; color: {tab_fg}; border: none; "
+        "border-radius: 7px; padding: 7px 14px; font-size: 12.5px; font-weight: 500; } "
+        f"QTabBar::tab:hover {{ color: {hover_fg}; }} "
+        f"QTabBar::tab:selected {{ background-color: {sel_bg}; color: {sel_fg}; font-weight: 600; }}"
+    )
+
+
+def apply_palette_window_style(widget, palette: QPalette | None = None) -> None:
+    """Apply native minimalist styling to the detached StreamPalette."""
+    dark = is_dark_mode(palette)
+    bg = "#1e1e20" if dark else "#f5f5f7"
+    fg = "#f5f5f7" if dark else "#1d1d1f"
+    border = "#38383a" if dark else "#d2d2d7"
+    btn_bg = "#323236" if dark else "#ffffff"
+    btn_border = "#45454a" if dark else "#d2d2d7"
+    btn_hover = "#3d3d42" if dark else "#e8e8ed"
+    stop_bg = "#481c1c" if dark else "#fee2e2"
+    stop_fg = "#fca5a5" if dark else "#b91c1c"
+    stop_border = "#6a2e2e" if dark else "#fecaca"
+    widget.setStyleSheet(
+        f"QWidget#streamPalette {{ background-color: {bg}; color: {fg}; "
+        f"border: 1px solid {border}; border-radius: 12px; }} "
+        f"QPushButton {{ background-color: {btn_bg}; color: {fg}; "
+        f"border: 1px solid {btn_border}; border-radius: 8px; "
+        "padding: 6px 8px; font-size: 12px; font-weight: 500; } "
+        f"QPushButton:hover {{ background-color: {btn_hover}; }} "
+        f"QPushButton#paletteStop {{ background-color: {stop_bg}; color: {stop_fg}; "
+        f"border: 1px solid {stop_border}; font-weight: 600; }}"
     )
 
 
@@ -238,18 +291,17 @@ def apply_mode_button_style(
     """Apply card-like button styling for purpose-driven quick presets."""
     dark = is_dark_mode(palette)
     if selected:
-        c = status_color("connecting", palette)
-        bg = "#233547" if dark else "#eaf3fa"
-        border = c["dot"]
-        fg = "#ffffff" if dark else "#0c3b61"
+        bg = "#1c3248" if dark else "#eef4ff"
+        border = "#0a84ff" if dark else "#0071e3"
+        fg = "#ffffff" if dark else "#005bb5"
     else:
-        bg = "#282c34" if dark else "#fbfcfd"
-        border = "#3a404d" if dark else "#d5dae1"
-        fg = "#d0d4dc" if dark else "#2d333b"
+        bg = "#323236" if dark else "#f5f5f7"
+        border = "#45454a" if dark else "#e5e5ea"
+        fg = "#f5f5f7" if dark else "#1d1d1f"
     button.setStyleSheet(
         f"QPushButton {{ background-color: {bg}; color: {fg}; "
-        f"border: 2px solid {border}; border-radius: 8px; "
-        "padding: 8px 10px; font-weight: 600; text-align: center; } "
+        f"border: 1.5px solid {border}; border-radius: 10px; "
+        "padding: 9px 10px; font-weight: 600; text-align: center; } "
         f"QPushButton:hover {{ border-color: {border}; }}"
     )
 
@@ -262,18 +314,17 @@ def apply_primary_action_style(
     """Apply high-contrast, comfortable CTA styling to the start/stop button."""
     dark = is_dark_mode(palette)
     if is_streaming:
-        bg = "#b71c1c" if dark else "#c62828"
-        hover = "#d32f2f"
+        bg = "#c62828" if dark else "#d32f2f"
+        hover = "#e53935"
         fg = "#ffffff"
     else:
-        # High contrast primary action
-        bg = "#1976d2" if dark else "#1565c0"
-        hover = "#2196f3" if dark else "#1976d2"
+        bg = "#0a84ff" if dark else "#0071e3"
+        hover = "#3395ff" if dark else "#0077ed"
         fg = "#ffffff"
     button.setStyleSheet(
         f"QPushButton {{ background-color: {bg}; color: {fg}; "
-        "border: none; border-radius: 8px; font-size: 14px; font-weight: 600; "
-        "min-height: 38px; padding: 6px 18px; } "
+        "border: none; border-radius: 10px; font-size: 14px; font-weight: 600; "
+        "min-height: 40px; padding: 6px 20px; } "
         f"QPushButton:hover {{ background-color: {hover}; }} "
         "QPushButton:disabled { opacity: 0.5; background-color: #555555; }"
     )

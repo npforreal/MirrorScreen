@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QStyle,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -52,6 +53,8 @@ from .styles import (
     apply_muted_style,
     apply_pill_badge_style,
     apply_primary_action_style,
+    apply_section_card_style,
+    apply_segmented_tabs_style,
     apply_status_indicator_style,
     apply_title_style,
 )
@@ -218,10 +221,8 @@ class MainWindow(QMainWindow):
         layout.setSpacing(14)
 
         layout.addLayout(self._build_header())
-        layout.addWidget(self._build_device_section())
-        layout.addLayout(self._build_main_form())
-        layout.addWidget(self._build_advanced_toggle())
-        layout.addWidget(self._build_advanced_panel())
+        self.tabs = self._build_tabs()
+        layout.addWidget(self.tabs)
 
         self.error_banner = QLabel()
         self.error_banner.setWordWrap(True)
@@ -335,12 +336,47 @@ class MainWindow(QMainWindow):
         col.addWidget(self.device_hint)
         return self.device_card
 
-    def _build_main_form(self) -> QFormLayout:
+    def _make_section_card(
+        self, title: str | None = None
+    ) -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("sectionCard")
+        card.setFrameShape(QFrame.Shape.StyledPanel)
+        apply_section_card_style(card)
+        col = QVBoxLayout(card)
+        col.setContentsMargins(14, 12, 14, 12)
+        col.setSpacing(10)
+        if title:
+            heading = QLabel(title)
+            font = heading.font()
+            font.setBold(True)
+            heading.setFont(font)
+            col.addWidget(heading)
+        return card, col
+
+    def _build_tabs(self) -> QTabWidget:
+        tabs = QTabWidget()
+        tabs.setDocumentMode(True)
+        tabs.tabBar().setExpanding(True)
+        apply_segmented_tabs_style(tabs)
+        tabs.addTab(self._build_quick_tab(), "Stream nhanh")
+        tabs.addTab(self._build_obs_audio_tab(), "OBS & Âm thanh")
+        tabs.addTab(self._build_advanced_tab(), "Nâng cao")
+        return tabs
+
+    def _build_quick_tab(self) -> QWidget:
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(0, 6, 0, 0)
+        col.setSpacing(12)
+
+        col.addWidget(self._build_device_section())
+
+        mode_card, mode_col = self._make_section_card("Mục đích & Kết nối")
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        form.setVerticalSpacing(12)
+        form.setVerticalSpacing(10)
 
-        # Purpose-driven quick modes for non-tech users
         modes_row = QHBoxLayout()
         modes_row.setSpacing(8)
         self._mode_group = QButtonGroup(self)
@@ -372,7 +408,6 @@ class MainWindow(QMainWindow):
 
         form.addRow("Mục đích", modes_row)
 
-        # Connection: radio buttons, three options, all visible at once.
         conn = QHBoxLayout()
         self._transport_group = QButtonGroup(self)
         self.transport_auto = QRadioButton("Tự động")
@@ -392,7 +427,6 @@ class MainWindow(QMainWindow):
         conn.addStretch()
         form.addRow("Kết nối", conn)
 
-        # Wi-Fi details appear only when Wi-Fi is chosen.
         self.wifi_row = QWidget()
         wifi = QVBoxLayout(self.wifi_row)
         wifi.setContentsMargins(0, 0, 0, 0)
@@ -431,7 +465,7 @@ class MainWindow(QMainWindow):
         )
         wifi.addWidget(self.manual_toggle)
         self.tcp_host = QLineEdit(self.config.tcp_host or "")
-        self.tcp_host.setPlaceholderText("Địa chỉ IP, ví dụ 192.168.x.x:5555")
+        self.tcp_host.setPlaceholderText("Địa chỉ IP, ví dụ 192.0.2.10:5555")
         self.tcp_host.hide()
         wifi.addWidget(self.tcp_host)
         self.manual_toggle.toggled.connect(self._set_manual_visible)
@@ -443,57 +477,97 @@ class MainWindow(QMainWindow):
         wifi.addWidget(self.wifi_hint)
         form.addRow("", self.wifi_row)
 
-        # Quality: human labels; the measured line appears only with evidence.
-        self.link_quality = QComboBox()
-        for name, label in PROFILE_LABELS.items():
-            if name == CUSTOM_PROFILE or name in STREAM_PROFILES:
-                self.link_quality.addItem(label, name)
-        form.addRow("Chất lượng", self.link_quality)
-        self.profile_summary = QLabel()
-        self.profile_summary.setWordWrap(True)
-        apply_muted_style(self.profile_summary)
-        form.addRow("", self.profile_summary)
+        mode_col.addLayout(form)
+        col.addWidget(mode_card)
 
-        # Sound.
-        sound = QVBoxLayout()
-        sound.setSpacing(4)
-        self.audio = QCheckBox("Phát âm thanh của điện thoại trên máy tính")
-        sound.addWidget(self.audio)
-        self.keep_phone_sound = QCheckBox("Vẫn phát trên loa điện thoại")
-        self.keep_phone_sound.setToolTip(
-            "Bỏ chọn để điện thoại im lặng khi đang mirror"
-        )
-        indent = QHBoxLayout()
-        indent.addSpacing(24)
-        indent.addWidget(self.keep_phone_sound)
-        indent.addStretch()
-        sound.addLayout(indent)
-        form.addRow("Âm thanh", sound)
-
-        # OBS.
-        self.clean_window = QCheckBox("Cửa sổ sạch để quay bằng OBS")
+        quick_card, quick_col = self._make_section_card("Tùy chọn nhanh")
+        self.clean_window = QCheckBox("Chế độ quay sạch OBS (ẩn khung viền)")
         self.clean_window.setToolTip(
             "Bỏ thanh tiêu đề: OBS Window Capture chỉ thấy màn hình điện thoại. "
             "Giữ Ctrl/⌘ và kéo để di chuyển, Ctrl/⌘+W để đóng."
         )
-        form.addRow("Quay/stream", self.clean_window)
-        return form
+        quick_col.addWidget(self.clean_window)
 
-    def _build_advanced_toggle(self) -> QPushButton:
-        self.advanced_toggle = QPushButton("Hiện tùy chọn nâng cao")
-        self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.setSizePolicy(
-            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
+        self.audio = QCheckBox("Phát âm thanh của điện thoại trên máy tính")
+        self.audio.setToolTip("Gửi tiếng game/nhạc sang máy tính để thu vào OBS")
+        quick_col.addWidget(self.audio)
+        col.addWidget(quick_card)
+        col.addStretch()
+        return page
+
+    def _build_obs_audio_tab(self) -> QWidget:
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(0, 6, 0, 0)
+        col.setSpacing(12)
+
+        obs_card, obs_col = self._make_section_card("Quay OBS & Cửa sổ")
+        self.lock_aspect_ratio = QCheckBox("Giữ đúng tỷ lệ khi đổi cỡ cửa sổ")
+        obs_col.addWidget(self.lock_aspect_ratio)
+        self.show_palette = QCheckBox(
+            "Hiện thanh điều khiển tách rời (không lọt vào OBS)"
         )
-        self.advanced_toggle.toggled.connect(self._set_advanced_visible)
-        return self.advanced_toggle
+        obs_col.addWidget(self.show_palette)
+        self.schedule_repaint = QCheckBox("Tăng độ mượt hình ảnh (vẽ trên luồng riêng)")
+        obs_col.addWidget(self.schedule_repaint)
 
-    def _build_advanced_panel(self) -> QWidget:
-        self.advanced_panel = QWidget()
-        c = self.config
-        form = QFormLayout(self.advanced_panel)
-        form.setContentsMargins(18, 0, 0, 0)
+        obs_tip = QLabel(
+            "Mẹo OBS: Chọn Window Capture → chọn cửa sổ Mirror Screen. "
+            "Thanh điều khiển tách rời không bao giờ lọt vào khung quay."
+        )
+        obs_tip.setWordWrap(True)
+        apply_muted_style(obs_tip)
+        obs_col.addWidget(obs_tip)
+        col.addWidget(obs_card)
+
+        audio_card, audio_col = self._make_section_card("Âm thanh & Discord")
+        self.keep_phone_sound = QCheckBox("Vẫn phát tiếng trên loa điện thoại")
+        self.keep_phone_sound.setToolTip(
+            "Bỏ chọn để điện thoại im lặng khi đang mirror"
+        )
+        audio_col.addWidget(self.keep_phone_sound)
+
+        audio_form = QFormLayout()
+        audio_form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        )
+        self.audio_output = QComboBox()
+        self.audio_output.addItem("Mặc định của hệ thống", None)
+        for device_id, description in audio_output_devices():
+            self.audio_output.addItem(description, device_id)
+        audio_form.addRow("Loa máy tính", self.audio_output)
+        audio_col.addLayout(audio_form)
+
+        self.discord_presence = QCheckBox("Hiện ứng dụng đang chiếu trên Discord")
+        self.discord_presence.setToolTip(
+            "Chỉ gửi trạng thái qua socket IPC local; bỏ qua êm nếu Discord không mở."
+        )
+        self.discord_presence.setChecked(self.config.discord_presence)
+        audio_col.addWidget(self.discord_presence)
+        col.addWidget(audio_card)
+        col.addStretch()
+        return page
+
+    def _build_advanced_tab(self) -> QWidget:
+        page = QWidget()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(0, 6, 0, 0)
+        col.setSpacing(12)
+
+        video_card, video_col = self._make_section_card("Thông số kỹ thuật Video")
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.setVerticalSpacing(8)
+
+        self.link_quality = QComboBox()
+        for name, label in PROFILE_LABELS.items():
+            if name == CUSTOM_PROFILE or name in STREAM_PROFILES:
+                self.link_quality.addItem(label, name)
+        form.addRow("Hồ sơ chất lượng", self.link_quality)
+        self.profile_summary = QLabel()
+        self.profile_summary.setWordWrap(True)
+        apply_muted_style(self.profile_summary)
+        form.addRow("", self.profile_summary)
 
         self.video_codec = QComboBox()
         self.video_codec.addItem("H.264 — tương thích nhất", "h264")
@@ -533,35 +607,23 @@ class MainWindow(QMainWindow):
         self.video_buffer.setMinimumWidth(190)
         form.addRow("Bộ đệm làm mượt", self.video_buffer)
 
-        self.audio_output = QComboBox()
-        self.audio_output.addItem("Mặc định của hệ thống", None)
-        for device_id, description in audio_output_devices():
-            self.audio_output.addItem(description, device_id)
-        form.addRow("Loa máy tính", self.audio_output)
+        video_col.addLayout(form)
+        col.addWidget(video_card)
 
-        self.lock_aspect_ratio = QCheckBox("Giữ đúng tỷ lệ khi đổi cỡ cửa sổ")
-        form.addRow("Cửa sổ", self.lock_aspect_ratio)
-        self.show_palette = QCheckBox("Bảng số liệu và nút nhanh bên cạnh")
-        form.addRow("", self.show_palette)
-        self.schedule_repaint = QCheckBox("Vẽ trên luồng riêng (thử khi hình bị giật)")
-        form.addRow("", self.schedule_repaint)
-
-        self.discord_presence = QCheckBox("Hiện ứng dụng đang chiếu trên Discord")
-        self.discord_presence.setToolTip(
-            "Chỉ gửi trạng thái qua socket IPC local; bỏ qua êm nếu Discord không mở."
-        )
-        self.discord_presence.setChecked(c.discord_presence)
-        form.addRow("Discord", self.discord_presence)
-        self.discord_client_id = QLineEdit(c.discord_client_id)
+        dev_card, dev_col = self._make_section_card("Developer & Discord")
+        dev_form = QFormLayout()
+        dev_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.discord_client_id = QLineEdit(self.config.discord_client_id)
         self.discord_client_id.setPlaceholderText("Client ID (để trống thì không gửi)")
         self.discord_client_id.setValidator(
             QRegularExpressionValidator(r"[A-Za-z0-9]*", self)
         )
         self.discord_client_id.setMinimumWidth(190)
-        form.addRow("", self.discord_client_id)
-
-        self.advanced_panel.hide()
-        return self.advanced_panel
+        dev_form.addRow("Discord Client ID", self.discord_client_id)
+        dev_col.addLayout(dev_form)
+        col.addWidget(dev_card)
+        col.addStretch()
+        return page
 
     def _build_footer(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -1072,16 +1134,9 @@ class MainWindow(QMainWindow):
         apply_mode_button_style(self.mode_work_btn, is_work)
 
     def _sync_audio_enabled(self, *_args) -> None:
-        self.keep_phone_sound.setEnabled(
-            self.audio.isChecked() and self._state == "idle"
-        )
-
-    def _set_advanced_visible(self, visible: bool) -> None:
-        self.advanced_toggle.setText(
-            "Ẩn tùy chọn nâng cao" if visible else "Hiện tùy chọn nâng cao"
-        )
-        self.advanced_panel.setVisible(visible)
-        self.adjustSize()
+        audio_ready = self.audio.isChecked() and self._state == "idle"
+        self.keep_phone_sound.setEnabled(audio_ready)
+        self.audio_output.setEnabled(audio_ready)
 
     # -- config ---------------------------------------------------------------
     def build_config(self) -> SessionConfig:
