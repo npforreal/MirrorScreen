@@ -311,3 +311,7 @@ The wire protocol, server, and overall approach come from
 [scrcpy](https://github.com/Genymobile/scrcpy) by Genymobile, licensed under
 Apache-2.0. Mirror Screen is an independent client and downloads the official
 server release rather than bundling it.
+
+### License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
